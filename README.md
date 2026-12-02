@@ -202,6 +202,25 @@ tests/               автоматические проверки
 Модули ссылаются друг на друга по имени (`fileops.confirm(...)`), поэтому циклические ссылки безопасны.
 Всё изменяемое лежит в `state.py`.
 
+## Навыки (skills)
+
+Скиллы берутся из upstream-репозиториев и хранятся в `skills/vendor/`; эти копии входят в репозиторий и доступны офлайн.
+Кнопка «Обновить скиллы» в разделе «Инструменты» или команда `python -m pcagent.skills_sync` загружает свежие ZIP-архивы
+из ветки `main` через GitHub codeload, оставляет каталоги с `SKILL.md` и их локальные ресурсы, затем атомарно заменяет
+vendored-копии. Тесты, сборки и дубли для других интеграций не сохраняются. При ошибке загрузки текущие файлы остаются
+нетронутыми. Для атрибуции рядом с каждой копией сохраняются `LICENSE` и, если есть, `NOTICE`:
+
+| Upstream | Лицензия |
+| --- | --- |
+| [gamedev-skills/awesome-gamedev-agent-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills) | Apache-2.0 |
+| [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) | MIT |
+| [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | Apache-2.0 |
+| [emilkowalski/skills](https://github.com/emilkowalski/skills) | MIT |
+| [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | MIT |
+
+Загрузчик рекурсивно читает `SKILL.md` и его frontmatter. Для игровых задач добавляется upstream router и подходящие engine skills;
+для frontend — upstream Taste, Impeccable, Emil и UI-UX Pro Max. Скиллы не добавляются к несвязанным задачам.
+
 ## Проверки
 
 ```

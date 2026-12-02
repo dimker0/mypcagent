@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 
-from . import agent, autopilot, config, context, events, fileops, mcp, mcp_market, pagepreview, persist, providers, rag, sandbox, shell, state, textmode, tunnel, util
+from . import agent, autopilot, config, context, events, fileops, mcp, mcp_market, pagepreview, persist, providers, rag, sandbox, shell, skills_sync, state, textmode, tunnel, util
 
 log = logging.getLogger(__name__)
 EDITOR_MAX_BYTES = 1_000_000
@@ -66,6 +66,15 @@ def api_rag_status(b):
 
 def api_rag_reindex(b):
     return {"ok": rag.reindex(bool(b.get("full")))}, 200
+
+
+def api_skills_sync(b):
+    try:
+        repositories = skills_sync.sync_skills()
+    except skills_sync.SkillsSyncError as exc:
+        log.warning("Не удалось обновить upstream skills: %s", exc)
+        return {"error": str(exc)}, 502
+    return {"ok": True, "repositories": repositories}, 200
 
 
 def api_rag_set(b):

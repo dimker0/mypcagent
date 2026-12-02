@@ -432,6 +432,7 @@ $('#gameclose').onclick=()=>$('#game').style.display='none';
 document.querySelectorAll('#game .chips button').forEach(b=>b.onclick=()=>{gameGenre=b.textContent;document.querySelectorAll('#game .chips button').forEach(x=>x.style.outline='');b.style.outline='2px solid var(--acc)';});
 $('#gamego').onclick=async()=>{const r=await api('make_game',{idea:$('#gameidea').value,genre:gameGenre,publish:$('#gamepub').checked});
   if(r.error){toast(r.error);return;}$('#game').style.display='none';$('#gameidea').value='';if(r.autopilot===false)toast('Автопилот отключён: задание идёт в обычном режиме (с подтверждениями)');};
+$('#skills-sync').onclick=async()=>{const b=$('#skills-sync');b.disabled=true;b.textContent='↻ Обновление…';try{const r=await api('skills_sync');if(r.error)toast(r.error);else toast('Скиллы обновлены: '+r.repositories.join(', '));}finally{b.disabled=false;b.textContent='↻ Обновить скиллы';}};
 $('#compact').onclick=async()=>{const r=await api('compact');if(r.error)toast(r.error);};
 ['#ctxlocal','#ctxcloud'].forEach(i=>$(i).onchange=()=>api('ctx_set',{local:$('#ctxlocal').value,cloud:$('#ctxcloud').value}));
 function tokenBudgetDescription(value){
