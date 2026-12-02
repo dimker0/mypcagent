@@ -27,13 +27,18 @@ def find_browser():
             if base:
                 cands += [base + r"\Google\Chrome\Application\chrome.exe",
                           base + r"\Microsoft\Edge\Application\msedge.exe"]
+        cands += [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                  r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                  r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                  r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"]
     elif sys.platform == "darwin":
         cands = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
                  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
     for c in cands:
         if os.path.exists(c):
             return c
-    for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"):
+    for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+              "microsoft-edge", "chrome", "chrome.exe", "msedge", "msedge.exe"):
         w = shutil.which(n)
         if w:
             return w
@@ -50,8 +55,9 @@ def run_headless(url, extra=(), timeout=45, budget=6000):
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         cmd.append("--no-sandbox")
     try:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         return subprocess.run(cmd + list(extra) + [url], capture_output=True, text=True,
-                              errors="replace", timeout=timeout)
+                              errors="replace", timeout=timeout, creationflags=creationflags)
     finally:
         shutil.rmtree(prof, ignore_errors=True)
 

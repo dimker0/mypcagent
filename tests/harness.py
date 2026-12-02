@@ -42,7 +42,8 @@ class Agent:
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
         self.lines = []
         self.port = None
-        threading.Thread(target=self._read, daemon=True).start()
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
         end = time.time() + 15
         while self.port is None and time.time() < end:
             time.sleep(0.05)
@@ -56,11 +57,14 @@ class Agent:
             self.connect()
 
     def _read(self):
-        for line in self.proc.stdout:
-            self.lines.append(line.rstrip())
-            m = re.search(r"запущен: http://127\.0\.0\.1:(\d+)/", line)
-            if m:
-                self.port = int(m.group(1))
+        try:
+            for line in self.proc.stdout:
+                self.lines.append(line.rstrip())
+                m = re.search(r"запущен: http://127\.0\.0\.1:(\d+)/", line)
+                if m:
+                    self.port = int(m.group(1))
+        except (ValueError, OSError):
+            pass
 
     def connect(self, cookie=None):
         req = urllib.request.Request(self.base + "/", headers={"Cookie": cookie} if cookie else {})
@@ -90,11 +94,39 @@ class Agent:
             return json.loads(urllib.request.urlopen(req).read())
         except urllib.error.HTTPError as e:
             try:
-                out = json.loads(e.read())
-            except Exception:
-                out = {}
-            out["_status"] = e.code
-            return out
+                try:
+                    out = json.loads(e.read())
+                except Exception:
+                    out = {}
+                out["_status"] = e.code
+                return out
+            finally:
+                e.close()
+
+    def sse(self, path, until_end=True, on_event=None, timeout=60):
+        """Читает Server-Sent Events. Возвращает список (событие, данные, время). on_event вызывается на каждое."""
+        import time as _t
+        req = urllib.request.Request(f"{self.base}{path}", headers={"Cookie": self.cookie} if getattr(self, "cookie", None) else {})
+        out, name, data = [], "message", []
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8").rstrip("\n")
+                if line.startswith(":"):
+                    continue
+                if line.startswith("event: "):
+                    name = line[7:]
+                elif line.startswith("data: "):
+                    data.append(line[6:])
+                elif line == "" and data:
+                    item = (name, json.loads("\n".join(data)), _t.time())
+                    out.append(item)
+                    if on_event:
+                        on_event(item)
+                    name, data = "message", []
+                    if name == "end" or item[0] == "end":
+                        if until_end:
+                            break
+        return out
 
     def wait(self, pred, timeout=10):
         end = time.time() + timeout
@@ -132,6 +164,12 @@ class Agent:
             self.proc.wait(5)
         except Exception:
             self.proc.kill()
+            self.proc.wait(5)
+        self._reader.join(3)
+        try:
+            self.proc.stdout.close()
+        except Exception:
+            pass
         if self.owns_home:
             shutil.rmtree(self.home, ignore_errors=True)
 

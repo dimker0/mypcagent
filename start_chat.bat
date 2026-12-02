@@ -1,11 +1,8 @@
 @echo off
 chcp 65001 >nul
 title PC Agent (не закрывай это окно)
-where python >nul 2>nul
-if errorlevel 1 (
-  echo Python не найден. Установи его с python.org ^(галочка "Add to PATH"^) и запусти снова.
-  pause
-  exit /b
-)
-python "%~dp0agent_chat.py" %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0bootstrap.ps1" -Mode chat %*
+set "EXITCODE=%ERRORLEVEL%"
+if not "%EXITCODE%"=="0" echo Запуск не удался. Проверь сообщение об ошибке выше.
 pause
+exit /b %EXITCODE%

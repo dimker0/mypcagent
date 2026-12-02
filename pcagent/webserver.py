@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """HTTP-сервер интерфейса: страница, события, вход по PIN."""
+import logging
 import json
 import os
 import pathlib
@@ -12,7 +13,9 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler
 
-from . import auth, events, routes, state, util
+from . import auth, events, routes, shell, state, util
+
+log = logging.getLogger(__name__)
 
 
 def web_dir():
@@ -26,7 +29,7 @@ def load_page():
     return (web_dir() / "index.html").read_text(encoding="utf-8")
 
 
-STATIC_TYPES = {"app.js": "application/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8"}
+STATIC_TYPES = {"app.js": "application/javascript; charset=utf-8", "diff.js": "application/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -104,6 +107,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         elif u.path == "/api/events" and q.get("t", [""])[0] == state.TOKEN and self.authed():
             self.sse()
+        elif u.path.startswith("/api/stream/"):
+            if q.get("t", [""])[0] != state.TOKEN or not self.authed():
+                return self.send_error(403)
+            self.sse_stream(urllib.parse.unquote(u.path[len("/api/stream/"):]))
         elif u.path.startswith("/static/") and self.authed():
             name = os.path.basename(u.path)
             f = web_dir() / name
@@ -129,6 +136,32 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def sse_stream(self, sid):
+        """Живой вывод команды: строки как «data», в конце «event: end» с кодом завершения."""
+        st = shell.get_stream(sid)
+        if st is None:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        pos = 0
+        try:
+            while True:
+                st.wait_for(pos, 15)
+                pos, items, done = st.since(pos)
+                for kind, text in items:
+                    self.wfile.write(("data: " + json.dumps({"k": kind, "t": text}, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                if done:
+                    self.wfile.write(("event: end\ndata: " + json.dumps({"code": st.code, "stopped": st.stopped}) + "\n\n").encode())
+                    self.wfile.flush()
+                    return
+                if not items:
+                    self.wfile.write(b": ping\n\n")
+                self.wfile.flush()
+        except (OSError, ValueError):
+            log.info("клиент закрыл поток вывода", exc_info=True)
+
     def sse(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -147,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b": ping\n\n")
                 self.wfile.flush()
         except Exception:
-            pass
+            log.info("пропущена ошибка, работа продолжается", exc_info=True)
         finally:
             with state.LOCK:
                 if q in state.SUBS:
@@ -160,6 +193,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok() or not self.authed() or self.headers.get("X-Token") != state.TOKEN:
             return self.send_error(403)
         length = int(self.headers.get("Content-Length") or 0)
+        if u.path == "/api/editor_save" and length > 2_100_000:
+            return self.send_json({"error": "Запрос редактора слишком большой."}, 413)
         if u.path == "/api/upload":
             if length > 50 * 1024 * 1024:
                 return self.send_json({"error": "Файл больше 50 МБ."}, 400)

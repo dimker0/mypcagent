@@ -43,11 +43,11 @@ class CoreFlow(AgentCase):
         plan = a.items("plan")[0]
         self.assertEqual(plan["state"], "pending")
         a.post("plan", {"id": plan["id"], "answer": "yes", "text": "1. создать notes.txt\n2. ничего больше"})
-        self.assertTrue(a.wait(lambda: a.items("confirm")))
-        conf = a.items("confirm")[0]
+        self.assertTrue(a.wait(lambda: a.items("diff")))
+        conf = a.items("diff")[0]
         self.assertIn("notes.txt", conf["title"])
         self.assertFalse(os.path.exists(os.path.join(self.ws, "notes.txt")), "файл создан до разрешения")
-        a.post("confirm", {"id": conf["id"], "answer": "yes"})
+        a.post("diff_answer", {"id": conf["id"], "mode": "all"})
         self.assertTrue(a.wait_idle())
         self.assertEqual(open(os.path.join(self.ws, "notes.txt"), encoding="utf-8").read(), "привет")
         plan_result = [e["patch"]["result"] for e in a.events if e["type"] == "update" and "result" in e["patch"]][0]
@@ -102,7 +102,7 @@ class CoreFlow(AgentCase):
         self.assertTrue(any("Проверяющий проход" in n for n in a.notes()))
         text = a.deltas()
         self.assertIn("Заметка готова (порт local", text)
-        self.assertIn("Проверка пройдена, замечаний нет (порт cloud", text)
+        self.assertIn("проверка пройдена, замечаний нет (порт cloud", text)
 
 
 if __name__ == "__main__":

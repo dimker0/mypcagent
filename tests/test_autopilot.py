@@ -9,7 +9,7 @@ from tests.harness import AgentCase, FAKE_BROWSER
 class Autopilot(AgentCase):
     def _run(self, model):
         llm = self.serve(FakeLLM())
-        a = self.start(env={"PC_AGENT_NO_PROBE": "1", "PC_AGENT_BROWSER": FAKE_BROWSER})
+        a = self.start(env={"PC_AGENT_NO_PROBE": "1", "PC_AGENT_BROWSER": FAKE_BROWSER, "PC_AGENT_AUTOPILOT": "1"})
         self.cloud(a, llm, model)
         a.clear()
         self.assertTrue(a.post("make_game", {"idea": "змейка", "genre": "Аркада"}).get("ok"))

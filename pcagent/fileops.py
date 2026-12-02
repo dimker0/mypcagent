@@ -7,8 +7,9 @@ import shutil
 import threading
 import time
 from datetime import datetime
+import difflib
 
-from . import docs, events, state, util
+from . import codeintel, diffing, docs, events, rag, state, util
 
 
 def backup(path):
@@ -39,7 +40,9 @@ def trash_move(f):
 
 
 def confirm(title, detail="", force=False):
-    if state.AUTO and not force:
+    confirm_mode = state.CFG.get("confirm_mode", "danger")
+    trusted_folder = bool(state.CFG.get("trusted_folder"))
+    if (state.AUTO or confirm_mode == "auto" or (confirm_mode == "danger" and trusted_folder)) and not force:
         return True
     cid = util.uid()
     ev = threading.Event()
@@ -61,6 +64,61 @@ def confirm(title, detail="", force=False):
     ok = ans in ("yes", "always")
     events.patch_item(cid, {"state": "yes" if ok else "no"})
     return ok
+
+
+def review_change(rel, old, new, title):
+    """Показывает пользователю, ЧТО именно изменится (по строкам), и применяет только принятое.
+    Возвращает (текст_для_записи или None, примечание_для_модели)."""
+    if old == new:
+        return new, ""
+    view = diffing.build_view(old, new)
+    if view is None:                                   # слишком большой файл: обычное подтверждение
+        return (new, "") if confirm(title, new[:800]) else (None, "")
+    did = util.uid()
+    item = {"role": "diff", "id": did, "path": rel, "title": title, "view": view, "new_file": old == "", "state": "pending"}
+    confirm_mode = state.CFG.get("confirm_mode", "danger")
+    trusted_folder = bool(state.CFG.get("trusted_folder"))
+    if state.AUTO or confirm_mode == "auto" or (confirm_mode == "danger" and trusted_folder):
+        item["state"] = "applied"
+        events.add_item(item)
+        return new, ""
+    state.PENDING[did] = {"ev": threading.Event(), "ans": {"mode": "none"}}
+    events.add_item(item)
+    started = time.time()
+    while not state.PENDING[did]["ev"].wait(0.4):
+        if state.CANCEL.is_set():
+            state.PENDING.pop(did, None)
+            events.patch_item(did, {"state": "no"})
+            raise state.Cancelled()
+        if state.SCHED["active"] and time.time() - started > 600:
+            state.PENDING[did]["ans"] = {"mode": "none"}
+            break
+    ans = state.PENDING.pop(did)["ans"]
+    if isinstance(ans, str):                           # ответ старого вида (кнопки «Разрешить/Всегда/Нет»)
+        ans = {"mode": {"yes": "all", "always": "always", "no": "none"}.get(ans, "none")}
+    mode = ans.get("mode", "none")
+    if mode == "always":
+        state.AUTO = True
+        events.emit({"type": "auto", "value": True})
+        mode = "all"
+    if mode == "none":
+        events.patch_item(did, {"state": "no"})
+        return None, ""
+    if mode == "all":
+        events.patch_item(did, {"state": "yes"})
+        return new, ""
+    decisions = {"rm": ans.get("rm") or {}, "ad": ans.get("ad") or {}}
+    accepted, total, rejected = diffing.tally(view, decisions)
+    result = diffing.apply(old, new, decisions)
+    events.patch_item(did, {"state": "partial" if accepted < total else "yes", "decisions": decisions})
+    if accepted == 0:
+        events.patch_item(did, {"state": "no"})
+        return None, ""
+    note = ""
+    if accepted < total:
+        note = (f"\nПользователь принял {accepted} из {total} изменённых строк и отклонил остальные: "
+                + "; ".join(rejected[:8]) + (" …" if len(rejected) > 8 else "") + ". Не пытайся внести отклонённое снова без просьбы.")
+    return result, note
 
 
 def t_list_dir(path="."):
@@ -93,13 +151,16 @@ def t_read_file(path, start_line=None, end_line=None):
 
 def t_write_file(path, content):
     f = util.safe(path)
-    if not confirm(f"Записать файл {path} ({len(content)} символов)", content[:800]):
+    old = util.read_text(f)[0] if f.is_file() else ""
+    text, note = review_change(path, old, content, f"Записать файл {path} ({len(content)} символов)")
+    if text is None:
         return "Пользователь отклонил."
     bak = backup(f)
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(content, encoding="utf-8")
+    f.write_text(text, encoding="utf-8")
     set_undo({"kind": "file", "path": str(f), "bak": str(bak) if bak else None})
-    return f"Записано: {path}"
+    rag.touch(f)
+    return f"Записано: {path}" + note + codeintel.quick_check(f)
 
 
 def t_edit_file(path, old, new):
@@ -108,14 +169,35 @@ def t_edit_file(path, old, new):
         return "Файл не найден: " + path
     text, enc = util.read_text(f)
     n = text.count(old)
-    if n != 1:
+    if n == 1:
+        changed_text = text.replace(old, new)
+    elif n == 0:
+        old_norm = old.replace("\r\n", "\n").replace("\r", "\n").strip()
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines(keepends=True)
+        old_lines = old_norm.splitlines()
+        found = None
+        best_ratio = 0.0
+        width = max(len(old_lines), 1)
+        for start in range(max(0, len(lines) - width + 1)):
+            candidate_lines = lines[start:start + width]
+            candidate = "".join(candidate_lines).strip()
+            ratio = difflib.SequenceMatcher(None, old_norm, candidate).ratio()
+            if ratio > best_ratio:
+                best_ratio, found = ratio, (start, start + width)
+        if found is None or best_ratio < 0.72:
+            return "Ошибка: фрагмент не найден и похожего блока нет. Уточни old."
+        start, end = found
+        changed_text = "".join(lines[:start]) + new.replace("\r\n", "\n").replace("\r", "\n") + "".join(lines[end:])
+    else:
         return f"Ошибка: фрагмент найден {n} раз(а), нужно ровно 1. Уточни old."
-    if not confirm(f"Изменить {path}", f"- {old[:500]}\n+ {new[:500]}"):
+    changed, note = review_change(path, text, changed_text, f"Изменить {path}")
+    if changed is None:
         return "Пользователь отклонил."
     bak = backup(f)
-    f.write_text(text.replace(old, new), encoding=enc)
+    f.write_text(changed, encoding=enc)
     set_undo({"kind": "file", "path": str(f), "bak": str(bak) if bak else None})
-    return "Изменено: " + path
+    rag.touch(f)
+    return "Изменено: " + path + note + codeintel.quick_check(f)
 
 
 def t_make_dir(path):

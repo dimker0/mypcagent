@@ -7,6 +7,7 @@
   * make_video     — сборка ролика по сценам (или полностью автоматически);
   * check_video    — проверка готового файла и контрольные кадры.
 """
+import logging
 import importlib
 import importlib.util
 import json
@@ -22,6 +23,15 @@ import time
 
 from . import events, fileops, state, util
 
+log = logging.getLogger(__name__)
+
+# Необязательные библиотеки. Основную работу делает ffmpeg, поэтому cv2 и librosa не нужны вовсе;
+# Pillow только поворачивает фото по EXIF. Без неё агент работает и стартует как обычно.
+try:
+    from PIL import Image, ImageOps
+except ImportError:
+    Image = ImageOps = None
+
 IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 VID_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
 AUD_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
@@ -31,8 +41,9 @@ SIZES = {"hd": {"landscape": (1920, 1080), "vertical": (1080, 1920), "square": (
 FORMAT_ALIASES = {"горизонтальное": "landscape", "горизонтальный": "landscape", "16:9": "landscape", "wide": "landscape",
                   "вертикальное": "vertical", "вертикальный": "vertical", "9:16": "vertical", "shorts": "vertical",
                   "квадрат": "square", "квадратное": "square", "1:1": "square"}
-FFMPEG_HELP = ("ffmpeg не найден. Установи один из способов: в PowerShell `winget install Gyan.FFmpeg` "
-               "(потом перезапусти агента) либо `pip install imageio-ffmpeg` (ffmpeg скачается вместе с пакетом).")
+FFMPEG_HELP = ("Установите библиотеки для видео: не найден ffmpeg. Способы: в PowerShell `winget install Gyan.FFmpeg` "
+               "(потом перезапусти агента) либо `pip install imageio-ffmpeg` (ffmpeg скачается вместе с пакетом); "
+               "в окне «Создать видео» есть кнопка «Установить ffmpeg». Для поворота фото по EXIF ещё `pip install pillow`.")
 MAX_TOTAL_SECONDS = 1800
 
 _PROBE_CACHE = {}
@@ -53,7 +64,7 @@ def find_ffmpeg():
         if exe and os.path.exists(exe):
             return exe
     except Exception:
-        pass
+        log.info("пропущена ошибка, работа продолжается", exc_info=True)
     cands = []
     if os.name == "nt":
         la = os.environ.get("LOCALAPPDATA", "")
@@ -64,32 +75,51 @@ def find_ffmpeg():
     return next((c for c in cands if c and os.path.exists(c)), None)
 
 
-def _run(cmd, cwd=None, timeout=1800):
-    """Запуск внешней программы с возможностью остановить кнопкой «Стоп»."""
+def _run(cmd, cwd=None, timeout=1800, on_line=None):
+    """Запуск внешней программы. Не блокирует интерфейс (работает в потоке задания), читает вывод по мере появления
+    (on_line получает каждую строку — так показывается прогресс) и мгновенно останавливается кнопкой «Стоп»."""
+    import threading
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          encoding="utf-8", errors="replace", creationflags=flags)
-    out = []
-    import threading
-    t = threading.Thread(target=lambda: out.append(p.communicate()), daemon=True)
-    t.start()
+    out, err = [], []
+
+    def pump(stream, bucket, cb):
+        for line in stream:
+            bucket.append(line)
+            if cb:
+                try:
+                    cb(line)
+                except Exception:
+                    log.info("пропущена ошибка, работа продолжается", exc_info=True)
+
+    threads = [threading.Thread(target=pump, args=(p.stdout, out, on_line), daemon=True),
+               threading.Thread(target=pump, args=(p.stderr, err, None), daemon=True)]
+    for t in threads:
+        t.start()
     end = time.time() + timeout
-    while t.is_alive():
-        t.join(0.25)
+    while True:
+        try:
+            p.wait(timeout=0.25)
+            break
+        except subprocess.TimeoutExpired:
+            log.info("пропущена ошибка, работа продолжается", exc_info=True)
         if state.CANCEL.is_set():
             p.kill()
-            t.join(2)
+            p.wait()
             raise state.Cancelled()
         if time.time() > end:
             p.kill()
+            p.wait()
             raise RuntimeError("программа работала слишком долго и была остановлена")
+    for t in threads:
+        t.join(3)
     for stream in (p.stdout, p.stderr):
         try:
             stream.close()
         except Exception:
-            pass
-    o, e = out[0] if out else ("", "")
-    return p.returncode, o, e
+            log.info("пропущена ошибка, работа продолжается", exc_info=True)
+    return p.returncode, "".join(out), "".join(err)
 
 
 def _status(text):
@@ -123,7 +153,7 @@ def probe(path):
                 info["fps"] = float(f.group(1))
             info["has_audio"] = bool(re.search(r"Stream #[^\n]*Audio:", txt))
         except Exception:
-            pass
+            log.info("пропущена ошибка, работа продолжается", exc_info=True)
     _PROBE_CACHE[key] = info
     return info
 
@@ -160,7 +190,7 @@ def scan_media(limit=200):
 def media_summary():
     m = scan_media()
     counts = {k: sum(1 for x in m if x["kind"] == k) for k in ("image", "video", "audio", "text")}
-    return {"ffmpeg": bool(find_ffmpeg()), "counts": counts, "files": [x["path"] for x in m][:60]}
+    return {"ffmpeg": bool(find_ffmpeg()), "counts": counts, "files": [x["path"] for x in m][:60], "deps": deps_report()}
 
 
 def t_list_media(path="."):
@@ -168,8 +198,9 @@ def t_list_media(path="."):
     if not base.is_dir():
         return "Это не папка: " + path
     rows = [r for r in scan_media() if (state.WS / r["path"]).resolve().is_relative_to(base)]
+    head = "" if find_ffmpeg() else "ВНИМАНИЕ: " + FFMPEG_HELP + "\n"
     if not rows:
-        return "Медиафайлов (фото, видео, музыки, текстов) не найдено."
+        return head + "Медиафайлов (фото, видео, музыки, текстов) не найдено."
     lines = []
     for r in rows:
         extra = []
@@ -181,7 +212,6 @@ def t_list_media(path="."):
             extra.append("со звуком" if r.get("has_audio") else "без звука")
         date = time.strftime("%Y-%m-%d", time.localtime(r["mtime"]))
         lines.append(f"{r['kind']:5s} {r['path']}  ({', '.join(extra) or '-'}; {r['size'] // 1024} КБ; {date})")
-    head = "" if find_ffmpeg() else "ВНИМАНИЕ: " + FFMPEG_HELP + "\n"
     return head + "\n".join(lines)[:8000]
 
 
@@ -289,6 +319,19 @@ def _drawtext(textfile, W, H, big, font):
             f"box=1:boxcolor=black@0.55:boxborderw={fs // 3}:x=(w-text_w)/2:{pos}:alpha='min(1,t/0.4)'"), fs
 
 
+def _subtitle_filter(textfile, W, H, big, font):
+    fs = int(min(W, H) * (0.085 if big else 0.052))
+    family = {
+        "segoeui.ttf": "Segoe UI", "arial.ttf": "Arial", "calibri.ttf": "Calibri", "tahoma.ttf": "Tahoma",
+        "DejaVuSans.ttf": "DejaVu Sans", "LiberationSans-Regular.ttf": "Liberation Sans",
+        "NotoSans-Regular.ttf": "Noto Sans",
+    }.get(pathlib.Path(font).name, "Arial")
+    align, margin = (8, 0) if big else (2, int(H * 0.08))
+    return (f"subtitles={textfile}:fontsdir=.:force_style='FontName={family},FontSize={fs},"
+            f"PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,"
+            f"Alignment={align},MarginV={margin}'")
+
+
 def _wrap(text, W, fs):
     width = max(12, int(W * 0.86 / (fs * 0.62)))
     return "\n".join(textwrap.fill(line, width) for line in text.split("\n"))
@@ -374,10 +417,17 @@ def _fmt_choice(scenes, requested):
     return "vertical" if portrait > land else "landscape"
 
 
+def deps_report():
+    """Что установлено для видео (для окна видео и подсказок)."""
+    return {"ffmpeg": bool(find_ffmpeg()), "pillow": Image is not None,
+            "edge_tts": importlib.util.find_spec("edge_tts") is not None}
+
+
 def _prep_image(src, tmp, idx):
     """Поворот по EXIF и уменьшение огромных фото (если установлен Pillow)."""
+    if Image is None:
+        return src
     try:
-        from PIL import Image, ImageOps
         im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
         im.thumbnail((3000, 3000))
         dst = tmp / f"img{idx}.jpg"
@@ -504,12 +554,28 @@ def t_make_video(output="video.mp4", scenes=None, format="auto", fps=30, quality
                                + (", музыка" if music_path else "") + (", озвучка" if has_voice else ""), detail):
             return "Пользователь отклонил."
 
+        events.add_item({"role": "note", "id": util.uid(), "text":
+                         f"🎬 Рендер видео: {len(items)} сцен, {W}x{H}, ~{total:.0f} с. Это может занять несколько минут: агент работает "
+                         "в фоне, интерфейс не блокируется, кнопка «Стоп» остановит рендер."})
+
+        def progress_cb(i, dur, done):
+            last = [0.0]
+
+            def cb(line):
+                m = re.match(r"out_time=(\d+):(\d+):(\d+(?:\.\d+)?)", line)
+                if not m or time.time() - last[0] < 0.5:
+                    return
+                last[0] = time.time()
+                t = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+                _status(f"🎬 Рендер {int(min(99, (done + min(t, dur)) / total * 100))}% · сцена {i + 1}/{len(items)}")
+            return cb
+
         # --- рендер сцен ---
         enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(fps),
                "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2"]
-        clips, text_failed = [], False
+        clips, text_failed, done_dur = [], False, 0.0
         for i, s in enumerate(items):
-            _status(f"🎬 Сцена {i + 1}/{len(items)}…")
+            _status(f"🎬 Рендер {int(done_dur / total * 100)}% · сцена {i + 1}/{len(items)}")
             dur = s["dur"]
             clip = tmp / f"clip{i:04d}.mp4"
             vf_parts = []
@@ -543,18 +609,29 @@ def t_make_video(output="video.mp4", scenes=None, format="auto", fps=30, quality
                 ain, amap = [], ["-map", "0:v:0", "-map", "0:a:0"]
             else:
                 ain, amap = ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=44100:cl=stereo"], ["-map", "0:v", "-map", "1:a"]
-            cmd = [ff, "-y", "-hide_banner", "-loglevel", "error"] + vin + ain + amap + ["-vf", vf, "-af", af] + enc + ["-t", f"{dur:.3f}", str(clip)]
-            code, o, e = _run(cmd, cwd=str(tmp))
-            if code != 0 and textfile:                      # частая причина — ffmpeg без шрифтов: пробуем без подписи
+            cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"] + vin + ain + amap + ["-vf", vf, "-af", af] + enc + ["-t", f"{dur:.3f}", str(clip)]
+            code, o, e = _run(cmd, cwd=str(tmp), on_line=progress_cb(i, dur, done_dur))
+            if code != 0 and textfile:
+                big = s["kind"] == "title" or s.get("text_style") == "title"
+                srt_file = tmp / f"t{i}.srt"
+                srt_file.write_text(f"1\n00:00:00,000 --> {_srt_time(dur)}\n{s['text']}\n", encoding="utf-8")
+                vf_sub = [p for p in vf_parts if not p.startswith("drawtext")]
+                vf_sub.append(_subtitle_filter(srt_file.name, W, H, big, font))
+                cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"] + vin + ain + amap + ["-vf", ",".join(vf_sub), "-af", af] + enc + ["-t", f"{dur:.3f}", str(clip)]
+                code, o, e = _run(cmd, cwd=str(tmp), on_line=progress_cb(i, dur, done_dur))
+            if code != 0 and textfile:
                 text_failed = True
                 vf2 = ",".join(p for p in vf_parts if not p.startswith("drawtext"))
-                cmd = [ff, "-y", "-hide_banner", "-loglevel", "error"] + vin + ain + amap + ["-vf", vf2, "-af", af] + enc + ["-t", f"{dur:.3f}", str(clip)]
-                code, o, e = _run(cmd, cwd=str(tmp))
+                cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"] + vin + ain + amap + ["-vf", vf2, "-af", af] + enc + ["-t", f"{dur:.3f}", str(clip)]
+                code, o, e = _run(cmd, cwd=str(tmp), on_line=progress_cb(i, dur, done_dur))
             if code != 0:
                 return f"Рендер сцены {i + 1} ({s.get('file') or 'титул'}) не удался:\n{e[-600:]}"
             clips.append(clip)
+            done_dur += dur
         if text_failed:
             warnings.append("подписи не добавлены: ваш ffmpeg не смог нарисовать текст")
+        if Image is None and any(s["kind"] == "image" for s in items):
+            warnings.append("Pillow не установлен: фото с телефона могут оказаться повёрнутыми (pip install pillow)")
 
         # --- склейка и звук ---
         _status("🎞 Склеиваю ролик…")

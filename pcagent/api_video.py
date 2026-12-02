@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Команды интерфейса: создание видео из файлов рабочей папки."""
-from . import api_core, state, video
+from . import api_core, autopilot, state, video
 
 
 def api_media_list(b):
@@ -38,4 +38,6 @@ def api_make_video(b):
     r, code = api_core.api_chat({"message": text})
     if code != 200:
         state.AP["oneoff"] = False
+    else:
+        r["autopilot"] = autopilot.enabled()
     return r, code

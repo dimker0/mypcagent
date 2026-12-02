@@ -42,20 +42,19 @@ def white_pixels(path, t, band):
     _ff("-ss", str(t), "-i", str(path), "-frames:v", "1", str(png))
     im = Image.open(png).convert("RGB")
     w, h = im.size
-    px = im.crop((0, int(h * band[0]), w, int(h * band[1]))).getdata()
+    px = im.crop((0, int(h * band[0]), w, int(h * band[1]))).get_flattened_data()
     n = sum(1 for p in px if min(p) > 235)
     shutil.rmtree(png.parent, ignore_errors=True)
     return n
 
 
-@unittest.skipUnless(FF, "ffmpeg не найден")
-class VideoCase(UnitCase):
-    media = None
+_MEDIA = {}
 
-    @classmethod
-    def setUpClass(cls):
-        cls.media = pathlib.Path(tempfile.mkdtemp(prefix="pca_media_"))
-        m = cls.media
+
+def media_dir():
+    """Тестовые фото, клип, музыка и сценарий: создаются один раз на весь запуск."""
+    if "dir" not in _MEDIA or not _MEDIA["dir"].exists():
+        m = pathlib.Path(tempfile.mkdtemp(prefix="pca_media_"))
         _ff("-f", "lavfi", "-i", "color=c=0xc83c3c:s=800x450", "-frames:v", "1", str(m / "a.jpg"))
         _ff("-f", "lavfi", "-i", "color=c=0x3c9b5a:s=450x800", "-frames:v", "1", str(m / "b.jpg"))
         _ff("-f", "lavfi", "-i", "color=c=0x3c5ac8:s=600x600", "-frames:v", "1", str(m / "c.jpg"))
@@ -63,10 +62,17 @@ class VideoCase(UnitCase):
             "-c:v", "libx264", "-c:a", "aac", "-shortest", str(m / "clip.mp4"))
         _ff("-f", "lavfi", "-i", "sine=frequency=220:duration=3", "-c:a", "pcm_s16le", str(m / "music.wav"))
         (m / "script.txt").write_text("Первая сцена\nВторая сцена\nТретья сцена\n", encoding="utf-8")
+        _MEDIA["dir"] = m
+        import atexit
+        atexit.register(shutil.rmtree, m, True)
+    return _MEDIA["dir"]
 
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.media, ignore_errors=True)
+
+@unittest.skipUnless(FF, "ffmpeg не найден")
+class VideoCase(UnitCase):
+    @property
+    def media(self):
+        return media_dir()
 
     def setUp(self):
         super().setUp()
@@ -128,7 +134,7 @@ class Rendering(VideoCase):
         self.assertIn("Первая сцена", srt)
         self.assertRegex(srt, r"00:00:0\d,\d{3} --> 00:00:\d\d,\d{3}")
         self.assertTrue(state.UNDO, "создание видео должно быть отменяемым")
-        self.assertTrue(any(e.get("type") == "status" and "Сцена" in e.get("text", "") for e in self.statuses))
+        self.assertTrue(any(e.get("type") == "status" and "сцена" in e.get("text", "") for e in self.statuses))
         self.assertEqual(glob.glob(os.path.join(tempfile.gettempdir(), "pca_video_*")), [], "временные файлы не удалены")
 
     def test_auto_format_picks_vertical_for_portrait_photos(self):
@@ -321,15 +327,7 @@ class Checking(VideoCase):
 class AgentVideo(AgentCase):
     def _media(self):
         for n in ("a.jpg", "b.jpg"):
-            shutil.copy(VideoCase.media / n, os.path.join(self.ws, n))
-
-    @classmethod
-    def setUpClass(cls):
-        VideoCase.setUpClass.__func__(VideoCase)
-
-    @classmethod
-    def tearDownClass(cls):
-        VideoCase.tearDownClass.__func__(VideoCase)
+            shutil.copy(media_dir() / n, os.path.join(self.ws, n))
 
     def test_agent_builds_video_with_tools(self):
         self._media()
@@ -348,7 +346,7 @@ class AgentVideo(AgentCase):
     def test_button_flow_media_list_and_autopilot_task(self):
         self._media()
         llm = self.serve(FakeLLM("v"))
-        a = self.start(env={"PC_AGENT_NO_PROBE": "1"})
+        a = self.start(env={"PC_AGENT_NO_PROBE": "1", "PC_AGENT_AUTOPILOT": "1"})
         self.cloud(a, llm, "video")
         info = a.post("media_list")
         self.assertTrue(info["ffmpeg"])
@@ -365,12 +363,154 @@ class AgentVideo(AgentCase):
 
     def test_button_refuses_when_ffmpeg_missing(self):
         llm = self.serve(FakeLLM("v"))
-        a = self.start(env={"PC_AGENT_NO_PROBE": "1", "PC_AGENT_FFMPEG": "", "PATH": os.path.dirname(sys.executable)})
+        stubs = pathlib.Path(tempfile.mkdtemp(prefix="pca_stubs_"))
+        self.addCleanup(shutil.rmtree, stubs, True)
+        (stubs / "imageio_ffmpeg").mkdir()
+        (stubs / "imageio_ffmpeg" / "__init__.py").write_text('raise ImportError("blocked in test")\n', encoding="utf-8")
+        a = self.start(env={"PC_AGENT_NO_PROBE": "1", "PC_AGENT_FFMPEG": "", "PATH": os.path.dirname(sys.executable),
+                            "PYTHONPATH": str(stubs)})
         self.cloud(a, llm, "video")
-        if a.post("media_list")["ffmpeg"]:
-            self.skipTest("ffmpeg находится и без PATH (например, через imageio-ffmpeg)")
+        self.assertFalse(a.post("media_list")["ffmpeg"])
         self.assertEqual(a.post("make_video", {}).get("_status"), 400)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------- изоляция зависимостей, прогресс и подсказки ----------
+class Isolation(UnitCase):
+    """Агент и видеомодуль не должны падать, если нет Pillow, cv2, librosa, numpy или imageio-ffmpeg."""
+
+    def _block(self, *names):
+        import importlib
+        patcher = mock.patch.dict(sys.modules, {n: None for n in names})
+        patcher.start()
+        self.addCleanup(importlib.reload, video)       # вернуть модуль в обычное состояние
+        self.addCleanup(patcher.stop)
+        importlib.reload(video)
+
+    def test_module_loads_without_optional_libraries(self):
+        self._block("PIL", "PIL.Image", "PIL.ImageOps", "cv2", "librosa", "numpy", "imageio_ffmpeg")
+        self.assertIsNone(video.Image)
+        report = video.deps_report()
+        self.assertFalse(report["pillow"])
+
+    @unittest.skipUnless(FF, "ffmpeg не найден")
+    def test_video_still_renders_without_pillow_and_warns(self):
+        self._block("PIL", "PIL.Image", "PIL.ImageOps")
+        state.AUTO = True
+        shutil.copy(media_dir() / "a.jpg", self.ws / "a.jpg")
+        res = video.t_make_video("x.mp4", scenes=[{"file": "a.jpg", "duration": 2}], quality="draft")
+        self.assertIn("Видео создано", res)
+        self.assertIn("Pillow не установлен", res)
+
+    def test_missing_ffmpeg_says_to_install_video_libraries(self):
+        self._block("imageio_ffmpeg")
+        with mock.patch.object(video.shutil, "which", return_value=None), mock.patch.dict(os.environ, {"PC_AGENT_FFMPEG": ""}):
+            for text in (video.t_make_video(), video.t_check_video("x.mp4")):
+                self.assertTrue(text.startswith("Установите библиотеки для видео"), text)
+            self.assertFalse(video.deps_report()["ffmpeg"])
+            self.assertIn("Установите библиотеки для видео", video.t_list_media())
+
+
+class AgentWithoutLibraries(AgentCase):
+    """Настоящий запуск агента, где все необязательные библиотеки «не установлены»."""
+
+    def _blocked_env(self):
+        stubs = pathlib.Path(tempfile.mkdtemp(prefix="pca_stubs_"))
+        self.addCleanup(shutil.rmtree, stubs, True)
+        for name in ("PIL", "cv2", "librosa", "numpy", "imageio_ffmpeg"):
+            (stubs / name).mkdir()
+            (stubs / name / "__init__.py").write_text(f'raise ImportError("{name} заблокирован тестом")\n')
+        return {"PYTHONPATH": str(stubs)}
+
+    def test_agent_starts_and_reports_missing_libraries(self):
+        env = {"PC_AGENT_NO_PROBE": "1", **self._blocked_env(), "PC_AGENT_FFMPEG": ""}
+        a = self.start(env={**env, "PATH": os.path.dirname(sys.executable)})        # в PATH нет ffmpeg
+        self.assertEqual(a.events[0]["type"], "snapshot", "агент не поднялся")
+        info = a.post("media_list")
+        self.assertIn("deps", info)
+        self.assertFalse(info["deps"]["pillow"])
+        if info["ffmpeg"]:
+            self.skipTest("ffmpeg найден и без PATH")
+        r = a.post("make_video", {})
+        self.assertEqual(r.get("_status"), 400)
+        self.assertIn("Установите библиотеки для видео", r["error"])
+
+    @unittest.skipUnless(FF, "ffmpeg не найден")
+    def test_video_works_through_agent_without_pillow(self):
+        shutil.copy(media_dir() / "a.jpg", os.path.join(self.ws, "a.jpg"))
+        llm = self.serve(FakeLLM("x"))
+        a = self.start(env={"PC_AGENT_NO_PROBE": "1", **self._blocked_env(), "PC_AGENT_FFMPEG": FF})
+        self.cloud(a, llm, "native")
+        a.post("auto", {"value": True})
+        self.assertTrue(a.post("media_list")["ffmpeg"])
+        self.assertFalse(a.post("media_list")["deps"]["pillow"])
+
+
+@unittest.skipUnless(FF, "ffmpeg не найден")
+class Progress(AgentCase):
+    def test_interface_stays_responsive_and_shows_progress_during_render(self):
+        shutil.copy(media_dir() / "a.jpg", os.path.join(self.ws, "a.jpg"))
+        llm = self.serve(FakeLLM("x"))
+        a = self.start(env={"PC_AGENT_NO_PROBE": "1"})
+        self.cloud(a, llm, "video-long")
+        a.post("auto", {"value": True})
+        a.clear()
+        a.post("chat", {"message": "создай видео"})
+        self.assertTrue(a.wait(lambda: any(e["type"] == "status" for e in a.events), 15), "прогресс не показан")
+        slowest, polls = 0.0, 0
+        while not a.idle() and polls < 200:                          # пока идёт рендер, интерфейс обязан отвечать
+            t0 = time.time()
+            r = a.post("tg_status")
+            slowest = max(slowest, time.time() - t0)
+            self.assertIn("on", r)
+            polls += 1
+            time.sleep(0.2)
+        self.assertTrue(a.wait_idle(120))
+        self.assertGreater(polls, 3, "рендер закончился слишком быстро, чтобы проверить отзывчивость")
+        self.assertLess(slowest, 1.0, f"интерфейс подвисал на {slowest:.1f} с")
+        percents = [int(m.group(1)) for e in a.events if e["type"] == "status"
+                    for m in [re.search(r"Рендер (\d+)%", e.get("text", ""))] if m]
+        self.assertGreaterEqual(len(percents), 3)
+        boundaries = {int(k / 6 * 100) for k in range(6)}            # проценты в начале каждой из 6 сцен
+        self.assertTrue(any(p not in boundaries for p in percents), "нет промежуточного прогресса внутри сцен")
+        self.assertEqual(percents, sorted(percents), "прогресс идёт назад")
+        self.assertLess(percents[-1], 100)
+        self.assertTrue(any("🎬 Рендер видео" in n for n in a.notes()), "нет записи в чате о начале рендера")
+        self.assertTrue(os.path.exists(os.path.join(self.ws, "long.mp4")))
+
+    def test_stop_button_during_render_through_agent(self):
+        shutil.copy(media_dir() / "a.jpg", os.path.join(self.ws, "a.jpg"))
+        llm = self.serve(FakeLLM("x"))
+        a = self.start(env={"PC_AGENT_NO_PROBE": "1"})
+        self.cloud(a, llm, "video-long")
+        a.post("auto", {"value": True})
+        a.clear()
+        a.post("chat", {"message": "создай видео"})
+        self.assertTrue(a.wait(lambda: any(e["type"] == "status" for e in a.events), 15))
+        a.post("stop")
+        self.assertTrue(a.wait_idle(20), "рендер не остановился по кнопке «Стоп»")
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "long.mp4")))
+        self.assertTrue(any("Остановлено" in n for n in a.notes()))
+
+
+class Registration(unittest.TestCase):
+    def test_video_tools_are_registered_and_described(self):
+        from pcagent import registry
+        by_name = {t["function"]["name"]: t["function"] for t in registry.TOOLS}
+        for name in ("list_media", "make_video", "make_voice", "check_video"):
+            self.assertIn(name, by_name)
+            self.assertIn(name, registry.IMPL)
+            self.assertGreater(len(by_name[name]["description"]), 40)
+        props = by_name["make_video"]["parameters"]["properties"]
+        for p in ("scenes", "format", "quality", "music", "voiceover"):
+            self.assertIn(p, props)
+        self.assertIn("vertical", by_name["make_video"]["description"])
+
+    def test_system_prompt_mentions_vertical_clips(self):
+        from pcagent import prompts
+        text = prompts.system_prompt()
+        for part in ("make_video", "format=vertical", "Shorts", "9:16"):
+            self.assertIn(part, text)

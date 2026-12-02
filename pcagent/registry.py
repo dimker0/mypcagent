@@ -1,7 +1,12 @@
 # -*- coding: utf-8 -*-
 """Реестр инструментов: описания для модели и вызов по имени."""
+import logging
+import json
+import time
 
-from . import browser, docs, fileops, gitops, pagepreview, planning, shell, util, video, webtools
+from . import audit, browser, codeintel, docconv, docs, fileops, model3d, gitops, mcp, pagepreview, planning, rag, shell, util, video, webtools
+
+log = logging.getLogger(__name__)
 
 
 def tool(name, desc, props, req):
@@ -44,6 +49,33 @@ TOOLS = [
          "Вызывай только если пользователь попросил опубликовать. Адрес задаёт пользователь в настройках.", {}, []),
     tool("preview_errors", "Получить ошибки JavaScript и загрузки ресурсов, пойманные на открытой странице предпросмотра",
          {}, []),
+    tool("convert_doc", "Конвертировать документ: Markdown (.md), HTML (.html) или Word (.docx) в другой из этих форматов. "
+         "Исходный файл не меняется; результат попадает в новый файл, его можно отменить кнопкой «Отменить». "
+         "Для записи в Word нужна библиотека python-docx.", {"src": S, "dst": S}, ["src", "dst"]),
+    tool("extract_text", "Извлечь текст из PDF (с номерами страниц), Word (.docx) или текстового файла. "
+         "Для сканов PDF текста не будет — это честно сообщается.", {"path": S, "max_chars": {"type": "integer"}}, ["path"]),
+    tool("read_3d", "Прочитать 3D-модель (.obj, .gltf, .glb): число вершин и полигонов, размер (bounding box), материалы",
+         {"path": S}, ["path"]),
+    tool("make_voxel", "Создать 3D-модель в .obj: kind=cube (куб, size), sphere (сфера, radius, segments), "
+         "landscape (ландшафт из PNG-карты высот heightmap; светлее = выше, height_scale). Файл создаётся с подтверждением и откатом.",
+         {"kind": S, "output": S, "size": {"type": "number"}, "radius": {"type": "number"}, "segments": {"type": "integer"},
+          "heightmap": S, "height_scale": {"type": "number"}}, ["kind"]),
+    tool("search_project", "Поиск по смыслу и ключевым словам среди файлов проекта (индекс кода, текстов и документов). Возвращает самые "
+         "подходящие фрагменты с путями и строками; удобно, когда не знаешь, в каком файле искать", {"query": S, "k": {"type": "integer"}}, ["query"]),
+    tool("list_symbols", "Структура кода: классы, функции и методы с номерами строк (Python, JavaScript, TypeScript). path — файл или папка", {"path": S}, []),
+    tool("find_symbol", "Найти определение функции, класса, метода или константы по имени (можно Класс.метод) вместе с фрагментом кода",
+         {"name": S, "kind": S}, ["name"]),
+    tool("find_references", "Найти все использования имени в проекте по структуре кода (строки и комментарии не считаются)", {"name": S}, ["name"]),
+    tool("diagnostics", "Проверить код без запуска: синтаксис, неопределённые имена, неверные вызовы функций, неиспользуемые импорты (Python), "
+         "баланс скобок (JS/TS), теги (HTML), CSS и JSON. path — файл или папка", {"path": S}, []),
+    tool("edit_symbol", "Заменить целиком функцию, класс или метод по имени. Границы определяются по структуре кода, отступы сохраняются, "
+         "правка, ломающая синтаксис, отклоняется. new_code — полный новый код определения", {"path": S, "symbol": S, "new_code": S}, ["path", "symbol", "new_code"]),
+    tool("rename_symbol", "Переименовать идентификатор во всём проекте точно по структуре кода (строки и комментарии не трогает)",
+         {"old": S, "new": S, "path": S, "force": {"type": "boolean"}}, ["old", "new"]),
+    tool("replace_across_files", "Точно или с fuzzy-fallback заменить фрагменты в нескольких файлах с резервной копией и undo",
+         {"replacements": {"type": "array", "items": {"type": "object",
+          "properties": {"path": S, "old": S, "new": S}, "required": ["path", "old", "new"]}}},
+         ["replacements"]),
     tool("list_media", "Показать фото, видео, музыку и текстовые файлы рабочей папки: размер кадра, длительность, есть ли звук",
          {"path": S}, []),
     tool("make_video", "Собрать видео (mp4) из файлов рабочей папки. scenes — список сцен: {\"file\": \"photo.jpg\" или \"clip.mp4\", "
@@ -71,6 +103,11 @@ def _build_impl():
         "screenshot_page": browser.t_screenshot_page,
         "propose_plan": planning.t_propose_plan, "read_document": docs.t_read_document, "create_docx": docs.t_create_docx,
         "create_xlsx": docs.t_create_xlsx, "web_search": webtools.t_web_search, "fetch_url": webtools.t_fetch_url,
+        "read_3d": model3d.t_read_3d, "make_voxel": model3d.t_make_voxel,
+        "convert_doc": docconv.t_convert_doc, "extract_text": docconv.t_extract_text,
+        "search_project": rag.t_search_project, "list_symbols": codeintel.t_list_symbols, "find_symbol": codeintel.t_find_symbol, "find_references": codeintel.t_find_references,
+        "diagnostics": codeintel.t_diagnostics, "edit_symbol": codeintel.t_edit_symbol, "rename_symbol": codeintel.t_rename_symbol,
+        "replace_across_files": codeintel.t_replace_across_files,
         "list_media": video.t_list_media, "make_video": video.t_make_video, "make_voice": video.t_make_voice,
         "check_video": video.t_check_video,
     }
@@ -79,12 +116,41 @@ def _build_impl():
 IMPL = util.Lazy(_build_impl)
 
 
-def call_tool(name, args):
+def all_tools():
+    """Встроенные инструменты и инструменты подключённых MCP-серверов."""
+    return TOOLS + mcp.all_tool_defs()
+
+
+def has_tool(name):
+    return name in IMPL or mcp.owns(name)
+
+
+def _call_mcp(name, args):
+    server, tool_name, readonly, trusted = mcp.meta(name)
+    if not (readonly or trusted):          # чужой код: пока пользователь не доверил сервер, каждый вызов подтверждается
+        shown = json.dumps(args, ensure_ascii=False)[:800]
+        if not fileops.confirm(f"Вызвать инструмент MCP «{server}»: {tool_name}", shown):
+            return "Пользователь отклонил."
+    return mcp.call(name, args)
+
+
+def _call_tool(name, args):
     try:
+        if mcp.owns(name):
+            return _call_mcp(name, args)
         if name not in IMPL:
             return "Неизвестный инструмент: " + name
         return str(IMPL[name](**args))
     except TypeError as e:
         return "Неверные аргументы: " + str(e)
     except Exception as e:
+        log.exception("ошибка инструмента %s", name)
         return f"Ошибка: {e}"
+
+
+def call_tool(name, args):
+    """Выполняет инструмент и записывает строку в аудит-лог (см. pcagent/audit.py)."""
+    started = time.time()
+    result = _call_tool(name, args)
+    audit.record(name, args, result, started)
+    return result

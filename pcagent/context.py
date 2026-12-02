@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """Управление контекстом: оценка размера, сжатие истории в конспект."""
+import logging
 import json
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from . import config, events, planning, prompts, registry, state, textmode, util
+
+log = logging.getLogger(__name__)
 
 
 def _msg_size(m):
@@ -19,27 +22,81 @@ def _msg_size(m):
 def tools_tokens():
     if textmode.tools_mode(state.ACTIVE) == "text":
         return len(textmode.text_tools_prompt()) // 3
-    return len(json.dumps(registry.TOOLS + ([planning.PLAN_TOOL] if state.PLAN else []), ensure_ascii=False)) // 3
+    return len(json.dumps(registry.all_tools() + ([planning.PLAN_TOOL] if state.PLAN else []), ensure_ascii=False)) // 3
 
 
 def est_tokens():
     return int(sum(_msg_size(m) for m in state.MESSAGES) / 2.7) + tools_tokens() + 60
 
 
+TOKEN_PRESETS = (100, 1000, 8000, 16000, 32000, 64000, 128000, 200000, 500000, 1000000)
+
+
+def model_context_max(p):
+    if p:
+        try:
+            return max(100, int(p.get("ctx") or (14000 if p.get("local") else 60000)))
+        except (TypeError, ValueError):
+            pass
+    return 200000
+
+
+def effective_budget(p=None):
+    """Запрошенный пользователем бюджет ограничен реальным окном модели."""
+    p = p or (state.ACTIVE or (next(iter(config.profiles().values())) if config.profiles() else {}))
+    model_max = model_context_max(p)
+    configured = state.CFG.get("token_budget")
+    if configured is None:
+        requested = 200000
+    else:
+        try:
+            requested = max(100, min(1000000, int(configured)))
+        except (TypeError, ValueError):
+            requested = 200000
+    effective = min(requested, model_max)
+    return requested, effective, model_max
+
+
 def ctx_budget(p):
-    return int(p.get("ctx") or (14000 if p.get("local") else 60000))
+    return effective_budget(p)[1]
 
 
 def ctx_event():
     prof = state.ACTIVE or (next(iter(config.profiles().values())) if config.profiles() else {})
-    b = ctx_budget(prof)
+    requested, b, model_max = effective_budget(prof)
     t = est_tokens()
-    return {"type": "ctx", "pct": min(999, int(t * 100 / b)), "tokens": t, "budget": b}
+    warning = requested > model_max
+    return {"type": "ctx", "pct": min(999, int(t * 100 / b)), "tokens": t, "budget": b,
+            "requested": requested, "model_max": model_max,
+            "warning": "Выбранный бюджет превышает окно модели; эффективный лимит клампнут до " + str(model_max) + " токенов." if warning else ""}
+
+
+SHRINK_AT = 0.6     # с какой заполненности окна начинаем дёшево уменьшать старое
+COMPACT_AT = 0.8    # с какой заполненности сжимаем историю в конспект
+
+
+def compact_threshold():
+    try:
+        value = float(state.CFG.get("compact_threshold", COMPACT_AT))
+        return max(0.5, min(0.95, value))
+    except (TypeError, ValueError):
+        return COMPACT_AT
+
+
+def first_user_message():
+    """Исходная задача пользователя — первое сообщение после системного. Её не трогаем никогда."""
+    m = state.MESSAGES[1] if len(state.MESSAGES) > 1 else None
+    if m and m["role"] == "user" and not str(m.get("content") if not isinstance(m.get("content"), list) else "").startswith("[КОНСПЕКТ"):
+        return m
+    return None
 
 
 def shrink_old(keep=10):
     """Дёшево уменьшает старое: длинные результаты инструментов и содержимое записанных файлов."""
+    first = first_user_message()
     for m in state.MESSAGES[1:-keep]:
+        if m is first:
+            continue
         c = m.get("content")
         if m["role"] == "tool" and isinstance(c, str) and len(c) > 300:
             m["content"] = c[:300] + "\n...[обрезано для экономии контекста]"
@@ -56,7 +113,7 @@ def shrink_old(keep=10):
                             a_[key] = c_[:150] + f"...[{len(c_)} символов; файл уже записан на диск — при необходимости прочитай его read_file]"
                             tc["function"]["arguments"] = json.dumps(a_, ensure_ascii=False)
                     except Exception:
-                        pass
+                        log.info("пропущена ошибка, работа продолжается", exc_info=True)
         elif m["role"] == "user" and isinstance(c, str) and len(c) > 6000 and not c.startswith("[КОНСПЕКТ"):
             m["content"] = c[:3000] + "\n...[обрезано]"
 
@@ -94,7 +151,8 @@ def summarize_text(text):
 
 
 def compact_history(budget, force=False):
-    msgs = state.MESSAGES[1:]
+    first = first_user_message()
+    msgs = state.MESSAGES[(2 if first else 1):]          # исходную задачу не сжимаем и не удаляем
     if len(msgs) < 4:
         return False
     acc, start = 0.0, len(msgs)
@@ -132,7 +190,7 @@ def compact_history(budget, force=False):
                     if pth and pth not in touched:
                         touched.append(pth)
                 except Exception:
-                    pass
+                    log.info("пропущена ошибка, работа продолжается", exc_info=True)
     tree_txt = "\n".join(("📁 " if e["d"] else "📄 ") + e["p"] for e in util.tree(3, 60))
     note = ("[КОНСПЕКТ предыдущей работы — это уже сделано, повторять не нужно]\n" + summary +
             ("\n\nФайлы, которые создавались или менялись: " + ", ".join(touched[:60]) if touched else "") +
@@ -140,22 +198,27 @@ def compact_history(budget, force=False):
             "\n\nНапоминание: все действия делай инструментами (write_file, edit_file, read_file, list_dir, run_command…). "
             "Не пиши код в чат вместо создания файлов и не объясняй пользователю, что вводить в терминале. "
             "Чтобы узнать содержимое файла — вызови read_file.")
-    new = [{"role": "user", "content": note}]
+    new = []
+    if first:                                             # задача → короткое подтверждение → конспект: роли чередуются
+        new += [first, {"role": "assistant", "content": "Задача принята, работа ведётся (см. конспект ниже)."}]
+    new.append({"role": "user", "content": note})
     if tail and tail[0]["role"] == "user":
         new.append({"role": "assistant", "content": "Понял конспект, продолжаю."})
     state.MESSAGES[:] = [state.MESSAGES[0]] + new + tail
     after = est_tokens()
     events.add_item({"role": "note", "id": util.uid(), "text": f"🧹 История сжата: ~{before} → ~{after} токенов. Файлы и результаты работы на диске сохранены."})
+    events.emit({"type": "toast", "text": "Контекст сжат"})
     return True
 
 
 def manage_context():
     b = ctx_budget(state.ACTIVE)
     t = est_tokens()
-    if t > b * 0.45:
+    if t > b * SHRINK_AT:
         shrink_old(10)
         t = est_tokens()
-    if t > b * 0.70:
+    threshold = compact_threshold()
+    if t > b * threshold:
         compact_history(b)
         shrink_old(6)
     events.emit(ctx_event())

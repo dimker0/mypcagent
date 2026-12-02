@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """Команды интерфейса: история версий и публикация."""
+import logging
 import re
 
 from . import config, events, fileops, gitops, state, util
+
+log = logging.getLogger(__name__)
 
 
 def api_history(b):
@@ -35,7 +38,7 @@ def api_restore(b):
             if f.is_relative_to(state.WS) and f.is_file():
                 fileops.trash_move(f)
         except Exception:
-            pass
+            log.info("пропущена ошибка, работа продолжается", exc_info=True)
     code, out = gitops.git("checkout", h, "--", ".")
     if code != 0:
         return {"error": out[-300:]}, 400

@@ -1,22 +1,27 @@
 # -*- coding: utf-8 -*-
 """Запуск программы."""
+import logging
 import json
 import os
 import pathlib
 import secrets
+import signal
 import sys
 import threading
 import webbrowser
 from http.server import ThreadingHTTPServer
 
-from . import config, persist, providers, scheduler, state, telegram, util, webserver
+from . import config, logsetup, mcp, persist, providers, scheduler, state, telegram, tunnel, util, webserver
+
+log = logging.getLogger(__name__)
 
 
 def main():
+    logsetup.setup()
     try:
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     except Exception:
-        pass
+        log.info("пропущена ошибка, работа продолжается", exc_info=True)
     if state.CONF_FILE.exists():
         try:
             raw = json.loads(state.CONF_FILE.read_text(encoding="utf-8"))
@@ -65,7 +70,19 @@ def main():
         return
     server.daemon_threads = True
     telegram.tg_start()
+    mcp.start_all()
     threading.Thread(target=scheduler.sched_loop, daemon=True).start()
+    def stop_services(_signum=None, _frame=None):
+        tunnel.stop()
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, stop_services)
+    if state.CFG.get("tunnel_enabled"):
+        tunnel_status, tunnel_error = tunnel.start(state.PORT)
+        if tunnel_error:
+            log.info("автозапуск туннеля не выполнен: %s", tunnel_error)
+        elif tunnel_status["url"]:
+            print(f"Удалённый адрес: {tunnel_status['url']}")
+            print(f"PIN-код: {state.PIN}")
     url = f"http://127.0.0.1:{state.PORT}/" + (f"?pin={state.PIN}" if state.LAN else "")
     print(f"ПК-агент запущен: http://127.0.0.1:{state.PORT}/")
     print(f"Рабочая папка: {state.WS}")
@@ -80,4 +97,4 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        log.info("пропущена ошибка, работа продолжается", exc_info=True)

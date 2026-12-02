@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pc-agent"
+version = "2.0"
+description = "ПК-агент: чат в браузере, который создаёт и правит файлы, сайты, игры и видео на твоём компьютере"
+requires-python = ">=3.9"
+dependencies = []                      # ядро — только стандартная библиотека
+
+[project.optional-dependencies]
+docs = ["python-docx==1.2.0", "openpyxl==3.1.5", "pypdf==6.17.0"]
+video = ["pillow==13.0.0", "imageio-ffmpeg==0.6.0", "edge-tts>=7,<8"]
+rag = ["numpy==2.5.4"]
+build = ["pyinstaller>=6,<7"]
+all = ["python-docx==1.2.0", "openpyxl==3.1.5", "pypdf==6.17.0", "pillow==13.0.0",
+       "imageio-ffmpeg==0.6.0", "edge-tts>=7,<8", "numpy==2.5.4"]
+test = ["python-docx==1.2.0", "openpyxl==3.1.5", "pypdf==6.17.0", "pillow==13.0.0",
+        "imageio-ffmpeg==0.6.0", "edge-tts>=7,<8", "numpy==2.5.4"]
+
+[tool.setuptools]
+packages = ["pcagent"]
+include-package-data = true
+
+[tool.setuptools.package-data]
+pcagent = ["web/*"]

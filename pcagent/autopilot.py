@@ -1,8 +1,19 @@
 # -*- coding: utf-8 -*-
 """Автопилот: агент работает сам, без вопросов к пользователю."""
+import os
 import pathlib
 
 from . import agent, browser, config, events, gitops, pagepreview, state, util
+
+
+def enabled():
+    """Автопилот выключен, пока его не включат вручную: настройка autopilot_enabled в config.json
+    или переменная окружения PC_AGENT_AUTOPILOT=1 (нужна тестам)."""
+    return os.environ.get("PC_AGENT_AUTOPILOT") == "1" or bool(state.CFG.get("autopilot_enabled"))
+
+
+DISABLED_TEXT = ("Автопилот отключён (пока его защита от зацикливания и перерасхода токенов не проверена на реальных моделях). "
+                 "Включить: в файле config.json (папка .pc_agent в домашней папке) добавь \"autopilot_enabled\": true.")
 
 
 def autopilot_main_page():

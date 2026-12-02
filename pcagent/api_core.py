@@ -1,12 +1,23 @@
 # -*- coding: utf-8 -*-
 """Основные команды интерфейса (чат, настройки, подключение ИИ, папки)."""
+import logging
+import hashlib
 import os
 import pathlib
 import subprocess
 import sys
 import threading
 
-from . import agent, config, context, events, fileops, pagepreview, persist, providers, shell, state, textmode, util
+from . import agent, autopilot, config, context, events, fileops, mcp, mcp_market, pagepreview, persist, providers, rag, sandbox, shell, state, textmode, tunnel, util
+
+log = logging.getLogger(__name__)
+EDITOR_MAX_BYTES = 1_000_000
+
+
+def _editor_read_bytes(path):
+    with path.open("rb") as source:
+        raw = source.read(EDITOR_MAX_BYTES + 1)
+    return raw if len(raw) <= EDITOR_MAX_BYTES else None
 
 
 def api_chat(b):
@@ -37,10 +48,112 @@ def api_confirm(b):
     return {"ok": True}, 200
 
 
+def api_diff_answer(b):
+    """Ответ на просмотр изменений: mode = all | none | always | partial (тогда rm/ad — решения по строкам)."""
+    p = state.PENDING.get(b.get("id"))
+    if p:
+        mode = b.get("mode", "none")
+        p["ans"] = {"mode": mode if mode in ("all", "none", "always", "partial") else "none",
+                    "rm": b.get("rm") if isinstance(b.get("rm"), dict) else {},
+                    "ad": b.get("ad") if isinstance(b.get("ad"), dict) else {}}
+        p["ev"].set()
+    return {"ok": True}, 200
+
+
+def api_rag_status(b):
+    return rag.status(), 200
+
+
+def api_rag_reindex(b):
+    return {"ok": rag.reindex(bool(b.get("full")))}, 200
+
+
+def api_rag_set(b):
+    c = dict(state.CFG.get("rag") or {})
+    if "enabled" in b:
+        c["enabled"] = bool(b["enabled"])
+    if "embed_model" in b:
+        c["embed_model"] = str(b["embed_model"] or "").strip()[:100]
+    if str(b.get("k", "")).isdigit():
+        c["k"] = max(1, min(10, int(b["k"])))
+    state.CFG["rag"] = c
+    config.save_cfg()
+    if c.get("enabled", True):
+        rag.reindex()
+    return rag.status(), 200
+
+
+def api_mcp_list(b):
+    return {"servers": mcp.status_list()}, 200
+
+
+def api_mcp_add(b):
+    try:
+        parsed = mcp.parse_input(b.get("line") or b.get("json") or "", str(b.get("name") or "").strip())
+    except mcp.McpError as e:
+        return {"error": str(e)}, 400
+    return {"added": mcp.add(parsed), "servers": mcp.status_list()}, 200
+
+
+def api_mcp_remove(b):
+    mcp.remove(str(b.get("name") or ""))
+    return {"servers": mcp.status_list()}, 200
+
+
+def api_mcp_restart(b):
+    mcp._start_async(str(b.get("name") or ""))
+    return {"servers": mcp.status_list()}, 200
+
+
+def api_mcp_trust(b):
+    mcp.set_trust(str(b.get("name") or ""), bool(b.get("value")))
+    return {"servers": mcp.status_list()}, 200
+
+
+def api_mcp_market_search(b):
+    return {"servers": mcp_market.search(str(b.get("query") or ""), int(b.get("limit") or 20))}, 200
+
+
+def api_mcp_market_install(b):
+    try:
+        entry = b.get("entry")
+        if not isinstance(entry, dict):
+            entry = next((x for x in mcp_market.search(str(b.get("name") or ""), 20)
+                          if x["name"] == str(b.get("name") or "")), None)
+        if entry is None:
+            return {"error": "Сервер не найден в marketplace."}, 404
+        names = mcp_market.install(entry)
+        return {"added": names, "servers": mcp.status_list()}, 200
+    except mcp.McpError as e:
+        return {"error": str(e)}, 400
+
+
 def api_auto(b):
     state.AUTO = bool(b.get("value"))
     events.emit({"type": "auto", "value": state.AUTO})
     return {"ok": True}, 200
+
+
+def api_confirm_mode(b):
+    mode = str(b.get("mode") or "danger").strip()
+    if mode not in ("auto", "danger", "all"):
+        return {"error": "Режим подтверждений: auto, danger или all."}, 400
+    state.CFG["confirm_mode"] = mode
+    if mode == "auto":
+        state.AUTO = True
+    else:
+        state.AUTO = False
+    config.save_cfg()
+    events.emit({"type": "confirm_mode", "mode": mode})
+    events.emit({"type": "auto", "value": state.AUTO})
+    return {"mode": mode, "auto": state.AUTO}, 200
+
+
+def api_trusted_folder(b):
+    state.CFG["trusted_folder"] = bool(b.get("value"))
+    config.save_cfg()
+    events.emit({"type": "trusted_folder", "value": bool(state.CFG["trusted_folder"])})
+    return {"ok": True, "trusted_folder": bool(state.CFG["trusted_folder"])}, 200
 
 
 def api_setup(b):
@@ -49,7 +162,11 @@ def api_setup(b):
         return {"error": "Вставь ключ."}, 400
     cfg, err, ids = providers.connect_cloud(key, b.get("base_url") or "", b.get("model") or "")
     if not cfg:
+        log.warning("не удалось подключить облачную модель: %s", err or "причина не указана")
         return {"error": err or "Не удалось подключиться."}, 400
+    use_litellm = bool(b.get("use_litellm"))
+    state.CFG["use_litellm"] = use_litellm
+    cfg = providers.apply_gateway(cfg, use_litellm)
     cfg["name"] = "cloud"
     config.profiles()["cloud"] = cfg
     config.fix_mode("cloud")
@@ -67,12 +184,20 @@ def api_local_scan(b):
     custom = providers.normalize_base(b.get("base_url"))
     if custom:
         cands.insert(0, ("Свой адрес", custom))
+    errors = []
     for name, base in cands:
         try:
             models = providers.list_models(base)
             found.append({"name": name, "base_url": base, "models": models})
-        except Exception:
-            continue
+        except Exception as e:
+            errors.append((name, e))
+    if not found:
+        detail = next((e for name, e in errors if name == "Свой адрес"), errors[-1][1] if errors else None)
+        hint = "Запусти Ollama (ollama serve) или LM Studio (Developer → Start Server), затем повтори поиск."
+        if detail:
+            hint += f" Причина последней ошибки: {type(detail).__name__}: {detail}"
+        log.info("не найден локальный сервер моделей: %s", detail or "адреса недоступны")
+        return {"servers": [], "error": hint}, 200
     return {"servers": found}, 200
 
 
@@ -82,8 +207,10 @@ def api_local_setup(b):
         return {"error": "Укажи адрес сервера."}, 400
     try:
         models = providers.list_models(base, timeout=8)
-    except Exception:
-        return {"error": f"Сервер не отвечает: {base}"}, 400
+    except Exception as e:
+        log.exception("не удалось подключиться к локальному серверу моделей")
+        return {"error": f"Сервер не отвечает: {base}. Проверь, что он запущен и адрес API верный. "
+                         f"Подробность: {type(e).__name__}: {e}"}, 400
     model = (b.get("model") or "").strip() or (models[0] if models else "")
     if not model:
         return {"error": "На сервере нет загруженных моделей. Скачай модель (например: ollama pull qwen2.5:7b)."}, 400
@@ -149,10 +276,36 @@ def api_rules(b):
     return api_open({"path": "AGENTS.md"})
 
 
+def api_review_set(b):
+    if "model" in b:
+        m = str(b.get("model") or "").strip()
+        known = {"cloud", "local", "same"} | set(config.profiles())
+        if m not in known:
+            return {"error": "Модель проверки: cloud, local, same или подключённый профиль."}, 400
+        state.CFG["review_model"] = m
+    if "criteria" in b:
+        crit = b.get("criteria")
+        if not isinstance(crit, list) or any(c not in state.REVIEW_CRITERIA for c in crit):
+            return {"error": "Неизвестный критерий проверки."}, 400
+        state.CFG["review_criteria"] = list(dict.fromkeys(crit))
+    config.save_cfg()
+    events.emit(events.snapshot_light())
+    return {"model": state.CFG.get("review_model", state.DEFAULT_REVIEW_MODEL),
+            "criteria": agent.review_criteria()}, 200
+
+
 def api_verify(b):
     state.CFG["verify"] = bool(b.get("value"))
     config.save_cfg()
     return {"ok": True}, 200
+
+
+def api_tunnel_status(b):
+    return tunnel.status(), 200
+
+
+def api_tunnel_set(b):
+    return tunnel.set_enabled(bool(b.get("enabled")), state.PORT)
 
 
 def api_docker_set(b):
@@ -162,9 +315,95 @@ def api_docker_set(b):
         config.save_cfg()
         return {"error": "Docker не найден или не запущен. Установи Docker Desktop и запусти его."}, 400
     state.CFG["docker"] = {"on": on, "image": str(b.get("image") or "python:3.12-slim").strip()[:100],
-                     "net": not bool(b.get("nonet"))}
+                           "net": not bool(b.get("nonet"))}
+    if on:
+        state.CFG["sandbox_mode"] = "docker"
+    elif state.CFG.get("sandbox_mode") == "docker":
+        state.CFG["sandbox_mode"] = "guard"
     config.save_cfg()
     return {"ok": True}, 200
+
+
+def api_stream_stop(b):
+    ok = shell.stop_stream(b.get("id"))
+    return ({"ok": True}, 200) if ok else ({"error": "Поток не найден или уже завершён."}, 404)
+
+
+def api_editor_read(b):
+    try:
+        rel = str(b.get("path") or "").strip()
+        if not rel or len(rel) > 1024:
+            return {"error": "Укажи путь к файлу (до 1024 символов)."}, 400
+        path = util.safe(rel)
+        if not path.is_file():
+            return {"error": "Файл не найден."}, 404
+        raw = _editor_read_bytes(path)
+        if raw is None:
+            return {"error": "Файл больше 1 МБ — открой его во внешнем редакторе."}, 413
+        if b"\0" in raw:
+            return {"error": "Похоже, это бинарный файл. Открой его во внешнем приложении."}, 415
+        try:
+            content, encoding = raw.decode("utf-8"), "utf-8"
+        except UnicodeDecodeError:
+            try:
+                content, encoding = raw.decode("cp1251"), "cp1251"
+            except UnicodeDecodeError:
+                content, encoding = raw.decode("utf-8", errors="replace"), "utf-8"
+        return {"path": path.relative_to(state.WS).as_posix(), "content": content,
+                "hash": hashlib.sha256(raw).hexdigest(), "encoding": encoding,
+                "newline": "\r\n" if b"\r\n" in raw else "\n"}, 200
+    except (OSError, ValueError) as e:
+        return {"error": str(e)}, 400
+
+
+def api_editor_save(b):
+    if state.BUSY:
+        return {"error": "Дождись завершения задания агента перед сохранением файла."}, 409
+    rel = str(b.get("path") or "").strip()
+    content = b.get("content")
+    expected_hash = str(b.get("hash") or "")
+    if not rel or len(rel) > 1024 or not isinstance(content, str):
+        return {"error": "Некорректный путь или содержимое файла."}, 400
+    if len(content.encode("utf-8")) > EDITOR_MAX_BYTES:
+        return {"error": "Файл больше 1 МБ — сохрани его во внешнем редакторе."}, 413
+    try:
+        path = util.safe(rel)
+        if path.exists():
+            if not path.is_file():
+                return {"error": "Это не обычный файл."}, 400
+            raw = _editor_read_bytes(path)
+            if raw is None:
+                return {"error": "Файл больше 1 МБ — сохрани его во внешнем редакторе."}, 413
+            if hashlib.sha256(raw).hexdigest() != expected_hash:
+                return {"error": "Файл изменился после открытия. Перезагрузи его, чтобы не затереть изменения."}, 409
+        elif expected_hash:
+            return {"error": "Файл удалён после открытия. Обнови редактор."}, 409
+        elif not path.parent.is_dir():
+            return {"error": "Папка для нового файла не существует."}, 400
+
+        result = fileops.t_write_file(path.relative_to(state.WS).as_posix(), content)
+        if result.startswith("Пользователь отклонил."):
+            return {"error": "Изменения отклонены; файл не сохранён.", "declined": True}, 409
+        raw = _editor_read_bytes(path)
+        if raw is None:
+            return {"error": "Файл стал больше 1 МБ во время сохранения."}, 413
+        events.emit({"type": "tree", "items": util.tree()})
+        return {"ok": True, "hash": hashlib.sha256(raw).hexdigest(), "content": util.read_text(path)[0],
+                "result": result}, 200
+    except (OSError, ValueError) as e:
+        return {"error": str(e)}, 400
+
+
+def api_sandbox_set(b):
+    m = str(b.get("mode") or "")
+    if m not in sandbox.MODES:
+        return {"error": "Режим: guard, docker или off."}, 400
+    if m == "docker" and not shell.docker_available():
+        return {"error": "Docker не найден или не запущен. Установи Docker Desktop и запусти его."}, 400
+    state.CFG["sandbox_mode"] = m
+    state.CFG.setdefault("docker", {})["on"] = m == "docker"
+    config.save_cfg()
+    return {"mode": sandbox.mode()}, 200
 
 
 def api_probe(b):
@@ -182,6 +421,8 @@ def api_force_text(b):
 
 
 def api_autopilot(b):
+    if b.get("value") and not autopilot.enabled():
+        return {"error": autopilot.DISABLED_TEXT}, 400
     state.CFG["autopilot"] = bool(b.get("value"))
     config.save_cfg()
     return {"ok": True}, 200
@@ -197,6 +438,8 @@ def api_make_game(b):
     r, code = api_chat({"message": text})
     if code != 200:
         state.AP["oneoff"] = state.AP["publish"] = False
+    else:
+        r["autopilot"] = autopilot.enabled()
     return r, code
 
 
@@ -213,6 +456,22 @@ def api_compact(b):
 
 
 def api_ctx_set(b):
+    if "token_budget" in b:
+        try:
+            budget = int(b.get("token_budget"))
+        except (TypeError, ValueError):
+            return {"error": "Бюджет контекста должен быть числом от 100 до 1000000."}, 400
+        if not 100 <= budget <= 1000000:
+            return {"error": "Бюджет контекста должен быть от 100 до 1000000."}, 400
+        state.CFG["token_budget"] = budget
+    if "compact_threshold" in b:
+        try:
+            threshold = float(b.get("compact_threshold"))
+        except (TypeError, ValueError):
+            return {"error": "Порог сжатия должен быть от 0.5 до 0.95."}, 400
+        if not 0.5 <= threshold <= 0.95:
+            return {"error": "Порог сжатия должен быть от 0.5 до 0.95."}, 400
+        state.CFG["compact_threshold"] = threshold
     for name in ("local", "cloud"):
         prof = config.profiles().get(name)
         if not prof:
@@ -228,11 +487,18 @@ def api_ctx_set(b):
 
 
 def api_models(b):
-    prof = config.profiles().get(b.get("profile"))
+    name = str(b.get("profile") or "")
+    prof = config.profiles().get(name)
+    if not prof:
+        return {"models": [], "error": f"Профиль «{name or '?'}» не подключён. Подключи модель в настройках."}, 404
     try:
         return {"models": providers.list_models(prof["base_url"], prof.get("api_key", "local"), timeout=8)}, 200
-    except Exception:
-        return {"models": []}, 200
+    except Exception as e:
+        log.exception("не удалось получить список моделей профиля %s", name)
+        hint = ("Проверь, что локальный сервер запущен и доступен."
+                if prof.get("local") else "Проверь интернет, адрес API и доступность сервиса.")
+        return {"models": [], "error": f"Не удалось получить список моделей. {hint} "
+                         f"Подробность: {type(e).__name__}: {e}"}, 502
 
 
 def api_model(b):

@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """Мелкие общие функции: безопасные пути, чтение файлов, дерево папки, id."""
+import logging
 import socket
 import uuid
 
 from . import state
+
+log = logging.getLogger(__name__)
 
 
 SKIP_DIRS = {".agent_shots", ".git", "node_modules", "__pycache__", ".venv", "venv",
@@ -60,11 +63,16 @@ def safe(p):
 
 def read_text(path):
     raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        try:
+            return raw.decode("utf-8-sig"), "utf-8"
+        except UnicodeDecodeError:
+            pass
     for enc in ("utf-8", "cp1251"):
         try:
             return raw.decode(enc), enc
         except UnicodeDecodeError:
-            pass
+            log.info("пропущена ошибка, работа продолжается", exc_info=True)
     return raw.decode("utf-8", errors="replace"), "utf-8"
 
 

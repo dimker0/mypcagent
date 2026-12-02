@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Telegram-бот для управления агентом."""
+import logging
 import json
 import os
 import queue
@@ -8,7 +9,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import api_core, config, gitops, prompts, state, util
+from . import api_core, config, diffing, gitops, prompts, state, util
+
+log = logging.getLogger(__name__)
 
 
 def tg_conf():
@@ -41,7 +44,7 @@ def tg_send(chats, text, buttons=None):
             try:
                 tg_call("sendMessage", params, timeout=20)
             except Exception:
-                pass
+                log.info("пропущена ошибка, работа продолжается", exc_info=True)
 
 
 def tg_send_file(chat, path):
@@ -89,6 +92,10 @@ def tg_events_loop():
                     tg_flush_tools()
                     tg_send(tg_targets(), "❓ " + it["title"] + ("\n\n" + it["detail"][:800] if it.get("detail") else ""),
                             [[("✅ Разрешить", f"c:{it['id']}:yes"), ("♾ Всегда", f"c:{it['id']}:always"), ("⛔ Нет", f"c:{it['id']}:no")]])
+                elif role == "diff" and it.get("state") == "pending":
+                    tg_flush_tools()
+                    tg_send(tg_targets(), "❓ " + it["title"] + f"  (+{it['view']['add']} −{it['view']['del']})\n\n" + diffing.view_text(it["view"]),
+                            [[("✅ Разрешить", f"d:{it['id']}:all"), ("♾ Всегда", f"d:{it['id']}:always"), ("⛔ Нет", f"d:{it['id']}:none")]])
                 elif role == "plan" and it.get("state") == "pending":
                     tg_flush_tools()
                     tg_send(tg_targets(), "📋 План:\n" + it["steps"], [[("✅ Выполнять", f"p:{it['id']}:yes"), ("⛔ Отклонить", f"p:{it['id']}:no")]])
@@ -169,6 +176,8 @@ def tg_poll_loop():
                         kind, iid, ans = (cq.get("data", "::").split(":") + ["", ""])[:3]
                         if kind == "c":
                             api_core.api_confirm({"id": iid, "answer": ans})
+                        elif kind == "d":
+                            api_core.api_diff_answer({"id": iid, "mode": ans})
                         elif kind == "p":
                             api_core.api_plan({"id": iid, "answer": ans})
                     tg_call("answerCallbackQuery", {"callback_query_id": cq["id"]}, timeout=10)
@@ -186,7 +195,7 @@ def tg_poll_loop():
                 else:
                     tg_send(chat, "Нет доступа. Отправь /pair КОД (код показан в окне Telegram на компьютере).")
             except Exception:
-                pass
+                log.info("пропущена ошибка, работа продолжается", exc_info=True)
 
 
 def tg_start():

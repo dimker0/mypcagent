@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Расписание заданий."""
+import logging
 import pathlib
 import threading
 import time
@@ -7,6 +8,8 @@ from datetime import datetime
 from datetime import timedelta
 
 from . import api_core, config, events, persist, state, telegram
+
+log = logging.getLogger(__name__)
 
 
 def sched_due(t, now):
@@ -69,4 +72,4 @@ def sched_loop():
                     run_scheduled(t)
                     break
         except Exception:
-            pass
+            log.info("пропущена ошибка, работа продолжается", exc_info=True)

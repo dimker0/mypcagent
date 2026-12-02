@@ -16,6 +16,19 @@ WEB = ROOT / "pcagent" / "web"
 
 
 class StaticFiles(unittest.TestCase):
+    def test_context_budget_slider_has_presets_edges_and_descriptions(self):
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn('id="token-budget"', page)
+        self.assertIn('id="token-budget-description"', page)
+        self.assertIn('min="0"', page)
+        self.assertIn('max="9"', page)
+        self.assertIn('<span>100</span>', page)
+        self.assertIn('<span>1M</span>', page)
+        for text in ("Минимум:", "Экономно:", "Баланс:", "Максимум:"):
+            self.assertIn(text, js)
+        self.assertIn("1000000", js)
+
     def test_all_elements_used_by_script_exist_in_page(self):
         page = (WEB / "index.html").read_text(encoding="utf-8")
         js = (WEB / "app.js").read_text(encoding="utf-8")
@@ -26,6 +39,16 @@ class StaticFiles(unittest.TestCase):
         self.assertEqual(dups, [], "повторяющиеся id")
         self.assertIn("__TOKEN__", page)
         self.assertIn("/static/app.js", page)
+
+    def test_workspace_editor_and_terminal_controls_are_wired(self):
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        for element_id in ("workbench", "editor-panel", "editor-content", "editor-save",
+                           "editor-new", "terminal-panel", "terminal-tab"):
+            self.assertIn(f'id="{element_id}"', page)
+        self.assertIn("editor_read", js)
+        self.assertIn("editor_save", js)
+        self.assertIn("workbenchShow('terminal')", js)
 
     @unittest.skipUnless(shutil.which("node"), "node не установлен")
     def test_javascript_syntax(self):

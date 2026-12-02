@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Запросы к модели: потоковый ответ, повторы, объяснение ошибок."""
+import logging
 import json
 import re
 import urllib.error
@@ -7,6 +8,8 @@ import urllib.parse
 import urllib.request
 
 from . import config, context, events, planning, registry, state, textmode, util
+
+log = logging.getLogger(__name__)
 
 
 def open_stream(cfg, body):
@@ -23,7 +26,7 @@ def open_stream(cfg, body):
             try:
                 raw = e.read().decode("utf-8", errors="replace")
             except Exception:
-                pass
+                log.info("пропущена ошибка, работа продолжается", exc_info=True)
             if attempt == 1 and e.code in (400, 422) and "stream_options" in body and re.search(r"stream_options|include_usage|unknown|unrecognized|extra", raw, re.I):
                 cfg["no_usage"] = True  # некоторые сервисы-посредники не знают этот параметр
                 config.save_cfg()
@@ -38,8 +41,9 @@ def chat_stream():
     body = {"model": cfg["model"], "messages": textmode.api_messages(),
             "stream": True, "temperature": 0.3, "stream_options": {"include_usage": True}}
     if textmode.tools_mode(cfg) != "text":
-        body["tools"] = registry.TOOLS + ([planning.PLAN_TOOL] if state.PLAN else [])
+        body["tools"] = registry.all_tools() + ([planning.PLAN_TOOL] if state.PLAN else [])
     content, reasoning, calls, item = "", "", {}, None
+    got_usage = False
     state.CTX["req"] = context.est_tokens()
     with open_stream(cfg, body) as resp:
         for raw in resp:
@@ -54,6 +58,7 @@ def chat_stream():
             chunk = json.loads(data)
             u = chunk.get("usage")
             if u:
+                got_usage = True
                 pt, ct = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
                 state.USAGE["prompt"] += pt
                 state.USAGE["completion"] += ct
@@ -95,6 +100,15 @@ def chat_stream():
                 a = fn.get("arguments")
                 if a:
                     c["args"] += a if isinstance(a, str) else json.dumps(a, ensure_ascii=False)
+    if not got_usage:  # сервер не прислал расход токенов — оцениваем сами, иначе жёсткий бюджет задания не сработает
+        pt = state.CTX["req"]
+        ct = int((len(content) + len(reasoning) + sum(len(c["args"]) for c in calls.values())) / 2.7) + 1
+        state.USAGE["prompt"] += pt
+        state.USAGE["completion"] += ct
+        if not cfg.get("local"):
+            state.USAGE["cloud_prompt"] += pt
+            state.USAGE["cloud_completion"] += ct
+        events.emit(events.usage_event())
     text_calls = []
     if not calls and content:
         text_calls, cleaned = textmode.parse_text_calls(content)

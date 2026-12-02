@@ -17,7 +17,7 @@ def tools_mode(p):
 
 def text_tools_prompt():
     lines = []
-    for t in registry.TOOLS + [planning.PLAN_TOOL]:
+    for t in registry.all_tools() + [planning.PLAN_TOOL]:
         fn = t["function"]
         params = ", ".join(fn["parameters"].get("properties", {}).keys())
         lines.append(f"- {fn['name']}({params}): {fn['description']}")
@@ -46,7 +46,7 @@ def parse_text_calls(content):
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     continue
-            if name in registry.IMPL and isinstance(args, dict):
+            if registry.has_tool(name) and isinstance(args, dict):
                 calls.append({"id": "t" + util.uid(), "type": "function",
                               "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
                 spans.append(m.span())

@@ -4,56 +4,149 @@
 <title>ПК-агент</title>
 <link rel="stylesheet" href="/static/style.css"></head><body>
 <aside>
-  <h1>🤖 ПК-агент</h1>
-  <div class="dim">Проекты (недавние папки):</div>
-  <select id="recent"></select>
-  <div class="dim">Рабочая папка (агент видит только её):</div>
-  <div id="ws">…</div>
-  <div class="row"><button id="pick">📁 Выбрать</button><button id="openws">Открыть</button><button id="newchat">Новый чат</button><button id="compact" title="Сжать длинную историю в конспект">🧹 Сжать</button></div>
-  <div class="dim">Файлы:</div>
-  <div id="tree"></div>
-  <label><input type="checkbox" id="auto"> Не спрашивать разрешения</label>
-  <label><input type="checkbox" id="plan"> Сначала показывать план</label>
-  <details><summary class="dim" style="cursor:pointer">⚙ Дополнительно</summary>
+  <nav id="menu-groups" class="menu-groups" aria-label="Меню">
+    <button data-section="chat">Чат</button>
+    <button data-section="actions">Действия</button>
+    <button data-section="settings">Настройки</button>
+  </nav>
+  <div class="brand">
+    <div class="brand-icon">✦</div>
+    <div><h1>ПК-агент</h1><div class="dim">Твоя рабочая область</div></div>
+  </div>
+  <section id="actions-project" class="side-section project-section">
+    <div class="section-title">Проект</div>
+    <select id="recent" aria-label="Недавние проекты"></select>
+    <div id="ws">…</div>
+    <div class="project-actions"><button id="pick">📁 Выбрать папку</button><button id="openws" title="Открыть рабочую папку">↗</button></div>
+    <div class="project-actions"><button id="newchat">＋ Новый чат</button><button id="compact" title="Сжать длинную историю в конспект">🧹 Сжать</button></div>
+  </section>
+  <section class="side-section files-section">
+    <div class="section-title">Файлы проекта</div>
+    <div id="tree"></div>
+  </section>
+  <section id="settings-mode" class="side-section mode-section">
+    <div class="section-title">Режим работы</div>
+    <select id="mode"><option value="auto">Авто: локально и облако</option><option value="cloud">Только облако</option><option value="local">Только локально</option></select>
+    <div id="pm"></div>
+    <label><input type="checkbox" id="auto"> Не спрашивать разрешения</label>
+    <label><input type="checkbox" id="plan"> Сначала показывать план</label>
+  </section>
+  <section id="actions-tools" class="side-section tools-section">
+    <div class="section-title">Инструменты</div>
+    <div class="tool-group">
+      <div class="section-caption">Создать</div>
+      <div class="tools-grid">
+        <button id="gamebtn" class="game-action">🎮 Игра</button>
+        <button id="videobtn" class="video-action">🎬 Видео</button>
+      </div>
+    </div>
+    <div class="tool-group">
+      <div class="section-caption">Подключения и история</div>
+      <div class="tools-grid">
+        <button id="mcpbtn">🧩 MCP</button>
+        <button id="schbtn">⏰ Расписание</button>
+        <button id="tgbtn">📨 Telegram</button>
+        <button id="histbtn">🕘 История</button>
+      </div>
+    </div>
+    <div class="tools-grid">
+      <button id="preview">▶ Предпросмотр</button>
+      <button id="undolast">↩ Отменить</button>
+    </div>
+    <button id="rekey" class="connect-action">🔌 Подключение ИИ</button>
+  </section>
+  <details id="advanced" class="side-section advanced-section"><summary class="dim">⚙ Дополнительные настройки</summary>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
     <button id="probe">🔧 Проверить, умеет ли модель создавать файлы</button>
     <label><input type="checkbox" id="forcetext"> Всегда использовать текстовый режим инструментов</label>
-    <label><input type="checkbox" id="autopilot"> 🚀 Автопилот для всех заданий (без вопросов и подтверждений)</label>
+    <div class="dim">Бюджет контекста: <b id="token-budget-value">200k</b></div>
+    <input type="range" id="token-budget" min="0" max="9" step="1" value="7" aria-label="Бюджет контекста">
+    <div class="budget-edges"><span>100</span><span>1M</span></div>
+    <div id="token-budget-description" class="dim">Баланс: хватает на большинство задач.</div>
+    <div class="dim">Подтверждение действий</div>
+    <select id="confirm-mode" aria-label="Режим подтверждений">
+      <option value="danger">Danger: опасное и вне папки</option>
+      <option value="auto">Auto: почти без вопросов</option>
+      <option value="all">All: подтверждать всё</option>
+    </select>
+    <label><input type="checkbox" id="trusted-folder"> Доверять этой папке</label>
+    <label><input type="checkbox" id="autopilot"> 🚀 Автопилот для всех заданий (сейчас отключён — см. README)</label>
     <div class="dim">Окно контекста модели, токенов (пусто = авто). Если ИИ «тупит» в длинном чате — поставь меньше</div>
     <div class="row"><input type="text" id="ctxlocal" placeholder="локальная (авто 14000)" style="width:48%"><input type="text" id="ctxcloud" placeholder="облако (авто 60000)" style="width:48%"></div>
+    <label><input type="checkbox" id="ragon"> 🔎 Автоподбор контекста (индекс проекта)</label>
+    <div class="dim" id="ragst"></div>
+    <input type="text" id="ragemb" placeholder="Модель эмбеддингов (необязательно), напр. nomic-embed-text">
+    <button id="ragre">↻ Переиндексировать проект</button>
     <label><input type="checkbox" id="verify"> Проверять результат вторым проходом</label>
-    <label><input type="checkbox" id="dockon"> Команды в Docker-песочнице</label>
+    <div class="dim">Модель проверки</div>
+    <select id="revmodel"></select>
+    <div class="dim">Что проверять</div>
+    <div id="revcrit" style="display:flex;flex-direction:column;gap:4px"></div>
+    <div class="dim">Песочница команд</div>
+    <select id="sbmode"><option value="guard">Защита: безобидное без вопросов, опасное спрашивает, запрещённое блокируется</option><option value="docker">Docker: всё в контейнере</option><option value="off">Строгий: каждая команда с подтверждением</option></select>
+    <label><input type="checkbox" id="dockon" style="display:none"> Команды в Docker-песочнице</label>
     <input type="text" id="dockimg" placeholder="Образ Docker (python:3.12-slim)">
     <label><input type="checkbox" id="docknet"> Без интернета в песочнице</label>
     <div class="dim">Цена облака за 1М токенов, $ (вход / выход) — для подсчёта стоимости</div>
     <div class="row"><input type="text" id="pin" placeholder="вход" style="width:48%"><input type="text" id="pout" placeholder="выход" style="width:48%"></div>
+    <label><input type="checkbox" id="tunnel-on"> 🌐 Туннель для удалённого доступа</label>
+    <div class="row"><input type="text" id="tunnel-url" readonly placeholder="Адрес появится после запуска"><button id="tunnel-copy">Копировать</button></div>
+    <div id="tunnel-status" class="dim"><span class="tunnel-dot"></span> Туннель выключен</div>
+    <div class="dim">Используется временный адрес cloudflared без регистрации. Доступ всегда защищён PIN-кодом, который печатается в консоли.</div>
     <button id="rules">📝 Правила агента (AGENTS.md)</button>
     </div>
   </details>
-  <div class="dim">Режим ИИ</div>
-  <select id="mode"><option value="auto">Авто: простое — локально, сложное — облако</option><option value="cloud">Только облако</option><option value="local">Только локально</option></select>
-  <div id="pm"></div>
   <datalist id="models"></datalist>
-  <button id="gamebtn" style="background:#1f5f3a;border-color:#2d8a55">🎮 Создать игру (автопилот)</button>
-  <button id="videobtn" style="background:#5a2f6b;border-color:#7d45a0">🎬 Создать видео из файлов</button>
-  <button id="schbtn">⏰ Расписание</button>
-  <button id="tgbtn">📨 Telegram-бот</button>
-  <button id="histbtn">🕘 История и публикация</button>
-  <div class="row"><button id="preview">▶ Предпросмотр</button><button id="undolast">↩ Отменить последнее</button></div>
-  <button id="rekey">🔌 Подключение ИИ</button>
 </aside>
 <main>
-  <button id="menu">☰ Меню</button>
+  <header class="topbar">
+    <button id="menu" aria-label="Открыть меню">☰</button>
+    <div class="topbar-title"><div class="eyebrow">ПК-АГЕНТ · РАБОЧАЯ ОБЛАСТЬ</div><h2>Чат с агентом</h2></div>
+    <div class="topbar-note">Проекты, файлы и задачи — в одном месте</div>
+  </header>
   <div id="hello">
-    <h2>Что сделать?</h2>
-    <div class="dim">Напиши задание — я сам посмотрю файлы, создам, изменю и проверю. Файлы можно перетащить в окно.</div>
+    <div class="welcome-mark">✦</div>
+    <div class="eyebrow">ПОМОЩНИК ДЛЯ ТВОЕГО ПРОЕКТА</div>
+    <h2>С чего начнём?</h2>
+    <div class="dim">Опиши задачу — агент изучит рабочую папку и поможет с файлами. Можно сразу перетащить их в чат.</div>
     <div class="chips">
-      <button>Покажи, что лежит в папке, и кратко опиши</button>
-      <button>Создай сайт-визитку для аренды эвакуатора в папке site</button>
-      <button>Найди во всех файлах слово TODO</button>
-      <button>Сделай бэкап-копию всех файлов в папку backup</button>
+      <button>📂 Опиши файлы в проекте</button>
+      <button>🌐 Создай сайт-визитку в папке site</button>
+      <button>🔎 Найди во всех файлах слово TODO</button>
+      <button>🗂 Сделай резервную копию проекта</button>
     </div>
   </div>
+  <section id="workbench" aria-label="Редактор и терминал" style="display:none">
+    <div class="workbench-head">
+      <div class="workbench-tabs">
+        <button id="editor-tab" class="active">▤ Редактор</button>
+        <button id="terminal-tab">› Терминал</button>
+      </div>
+      <div class="workbench-actions">
+        <button id="editor-new" title="Создать файл">＋ Новый файл</button>
+        <button id="workbench-close" title="Скрыть рабочую панель">Скрыть</button>
+      </div>
+    </div>
+    <div id="editor-panel" class="workbench-panel">
+      <div class="editor-toolbar">
+        <div class="editor-location"><span class="editor-dot"></span><span id="editor-path">Открой файл из дерева проекта</span><span id="editor-status" class="dim"></span></div>
+        <div class="editor-actions">
+          <button id="editor-open-external" title="Открыть файл во внешнем редакторе" disabled>↗ Внешний редактор</button>
+          <button id="editor-save" class="primary" disabled>Сохранить</button>
+        </div>
+      </div>
+      <div id="editor-tabs" class="editor-file-tabs"></div>
+      <textarea id="editor-content" spellcheck="false" aria-label="Содержимое файла" placeholder="Выбери текстовый файл в дереве проекта или создай новый." disabled></textarea>
+    </div>
+    <div id="terminal-panel" class="workbench-panel" hidden>
+      <div class="terminal-hint">Здесь показывается вывод команд, запущенных агентом. Чтобы запустить команду, напиши её в чате.</div>
+      <div id="terminal" style="display:none">
+        <div class="thead"><b id="tcmd"></b> <span id="tstat" class="dim"></span>
+          <span class="tbtns"><button id="tclear">Очистить</button><button id="tstop" class="no">■ Остановить</button><button id="tclose">✕</button></span></div>
+        <div id="tbody"></div>
+      </div>
+    </div>
+  </section>
   <div id="chat"></div>
   <footer>
     <div id="perr"><span id="perrt"></span><button id="perrfix">Исправить</button><button id="perrhide">Скрыть</button></div>
@@ -75,6 +168,7 @@
     <input type="password" id="key" placeholder="API-ключ (sk-...)">
     <input type="text" id="keyurl" placeholder="Адрес API — только если ключ не от DeepSeek, например https://.../v1">
     <input type="text" id="keymodel" placeholder="Модель (необязательно, найду сама)">
+    <label><input type="checkbox" id="use-litellm"> Использовать LiteLLM-шлюз (если установлен)</label>
     <div class="dim" style="font-size:12px">Ключ от сервиса-посредника (sprutdock и т.п.): возьми адрес API (Base URL) в его личном кабинете или документации и вставь выше.</div>
     <div id="keyerr" style="color:var(--bad);font-size:13px"></div>
     <button id="keyok" style="background:#2b5cc4">Подключить</button>
@@ -139,6 +233,20 @@
   <div id="vst" style="font-size:13px;color:var(--dim)"></div>
   <div class="row"><button id="vgo" style="background:#2b5cc4">🚀 Создать видео</button><button id="vclose">Закрыть</button></div>
 </div></div>
+<div id="mcp"><div>
+  <h2 style="margin:0">🧩 MCP-серверы</h2>
+  <div class="dim">Внешние серверы инструментов (браузер, базы данных, файлы, API). Чужой сервер запускается на твоём компьютере: добавляй только то, чему доверяешь. Пока сервер не отмечен «доверенный», каждый его вызов спрашивает разрешение (кроме инструментов «только чтение»).</div>
+  <div id="mcplist"></div>
+  <div class="dim" style="margin-top:8px">MCP-marketplace</div>
+  <div class="row"><input type="text" id="mcp-market-query" placeholder="Поиск сервера"><button id="mcp-market-search">Найти</button></div>
+  <div id="mcp-market-results"></div>
+  <div class="dim" style="margin-top:6px">Добавить сервер: команда (например <code>npx -y @modelcontextprotocol/server-memory</code>), адрес (<code>https://…/mcp</code>) или JSON из конфигурации Claude Desktop.</div>
+  <textarea id="mcpinput" rows="3" placeholder='npx -y @modelcontextprotocol/server-memory  или  {"mcpServers": {...}}'></textarea>
+  <input type="text" id="mcpname" placeholder="Имя (необязательно)">
+  <div id="mcperr" style="color:var(--bad);font-size:13px"></div>
+  <div class="row"><button id="mcpadd" style="background:#2b5cc4">➕ Добавить и подключить</button><button id="mcpclose">Закрыть</button></div>
+</div></div>
 <div id="toast"></div>
 <script>const TOKEN="__TOKEN__";</script>
+<script src="/static/diff.js"></script>
 <script src="/static/app.js"></script></body></html>
