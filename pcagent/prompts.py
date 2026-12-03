@@ -79,6 +79,7 @@ def system_prompt(task=""):
         command_help = (
             "Команды выполняются в Windows cmd.exe: для списка файлов используй dir, поиска текста — findstr, "
             "поиска программы в PATH — where; не предлагай ls, grep или which. "
+            "Для Python используй python или py, а не python3. "
             "Если включён Docker-режим, используй команды Linux."
         )
     else:

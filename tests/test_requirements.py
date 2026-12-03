@@ -38,6 +38,14 @@ class Files(unittest.TestCase):
         for code in requirement_lines():
             self.assertIn(code.split("#")[0].strip(), everything | {code}, code)
 
+    def test_removed_litellm_gateway_is_not_referenced(self):
+        sources = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in (ROOT / "pcagent").glob("*")
+            if p.is_file()
+        )
+        self.assertNotIn("litellm_gateway", sources)
+
     def test_no_chromadb_lancedb_or_treesitter_without_use(self):
         """Эти пакеты не используются: RAG на SQLite, структура кода на ast и собственном сканере."""
         text = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
