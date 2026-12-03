@@ -27,6 +27,15 @@ class Autopilot(AgentCase):
         task = a.items("user")[0]["text"]
         self.assertIn("змейка", task)
         self.assertIn("Аркада", task)
+        game_dir = os.path.join(self.ws, "game")
+        with open(os.path.join(game_dir, "index.html"), encoding="utf-8") as page:
+            html = page.read()
+        with open(os.path.join(game_dir, "game.js"), encoding="utf-8") as source:
+            script = source.read()
+        for requirement in ('name="viewport"', 'id="start-screen"', 'id="pause"', "@media"):
+            self.assertIn(requirement, html)
+        for requirement in ("localStorage", "touchstart", 'querySelector("#pause")'):
+            self.assertIn(requirement, script)
 
     def test_answers_its_own_question_and_fixes_missing_file(self):
         a = self._run("game-ask")

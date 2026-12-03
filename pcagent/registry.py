@@ -4,7 +4,7 @@ import logging
 import json
 import time
 
-from . import audit, browser, codeintel, docconv, docs, fileops, model3d, gitops, mcp, pagepreview, planning, rag, shell, util, video, webtools
+from . import audit, browser, codeintel, docconv, docs, fileops, gamedev, generative3d, model3d, pixelart, gitops, mcp, pagepreview, planning, rag, shell, util, video, webtools
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +30,15 @@ TOOLS = [
     tool("delete_file", "Удалить файл/папку (в корзину агента)", {"path": S}, ["path"]),
     tool("search", "Поиск по тексту файлов (регулярное выражение)", {"pattern": S, "path": S}, ["pattern"]),
     tool("run_command", "Выполнить команду в терминале в рабочей папке", {"command": S}, ["command"]),
+    tool("run_blender", "Запустить подтверждённый скрипт Blender.",
+         {"script_code": S}, ["script_code"]),
+    tool("playtest_game", "Открыть HTML-игру через опциональный Playwright, проверить управление и ошибки; сохранить три скриншота.",
+         {"html_path": S}, ["html_path"]),
+    tool("generate_ui_kit", "Создать CSS-тему и SVG-иконки в assets/ui-kit.",
+         {"style": {"type": "string", "enum": ["pixel", "cyberpunk", "dark"]},
+          "output_dir": S}, ["style"]),
+    tool("godot_build", "Собрать Godot 4 export preset. Запуск проекта всегда требует подтверждения.",
+         {"project_path": S, "preset": S, "output": S}, ["project_path", "preset", "output"]),
     tool("open_preview", "Показать пользователю html-страницу (сайт, игру) из рабочей папки в браузере; "
          "проверяет, что файлы, на которые она ссылается, существуют. Путь можно не указывать.", {"path": S}, []),
     tool("read_document", "Прочитать текст из Word (.docx), Excel (.xlsx), PowerPoint (.pptx) или PDF", {"path": S}, ["path"]),
@@ -60,6 +69,14 @@ TOOLS = [
          "landscape (ландшафт из PNG-карты высот heightmap; светлее = выше, height_scale). Файл создаётся с подтверждением и откатом.",
          {"kind": S, "output": S, "size": {"type": "number"}, "radius": {"type": "number"}, "segments": {"type": "integer"},
           "heightmap": S, "height_scale": {"type": "number"}}, ["kind"]),
+    tool("generate_3d_model", "Получить .glb через Meshy или Replicate.",
+         {"prompt": S, "image_path": S, "output": S}, []),
+    tool("create_pixel_art", "Локально создать PNG-спрайт или тайл.",
+         {"prompt": S, "width": {"type": "integer"}, "height": {"type": "integer"}, "output": S,
+          "kind": {"type": "string", "enum": ["auto", "sprite", "texture"]},
+          "palette": {"type": "string", "enum": ["auto", "water", "fire", "grass", "stone", "pastel", "neon", "monochrome"]},
+          "style": {"type": "string", "enum": ["classic", "outlined", "monochrome"]}},
+         ["prompt"]),
     tool("search_project", "Поиск по смыслу и ключевым словам среди файлов проекта (индекс кода, текстов и документов). Возвращает самые "
          "подходящие фрагменты с путями и строками; удобно, когда не знаешь, в каком файле искать", {"query": S, "k": {"type": "integer"}}, ["query"]),
     tool("list_symbols", "Структура кода: классы, функции и методы с номерами строк (Python, JavaScript, TypeScript). path — файл или папка", {"path": S}, []),
@@ -99,11 +116,15 @@ def _build_impl():
         "list_dir": fileops.t_list_dir, "read_file": fileops.t_read_file, "write_file": fileops.t_write_file,
         "edit_file": fileops.t_edit_file, "make_dir": fileops.t_make_dir, "move_file": fileops.t_move_file,
         "delete_file": fileops.t_delete_file, "search": fileops.t_search, "run_command": shell.t_run_command,
+        "run_blender": shell.t_run_blender,
+        "playtest_game": gamedev.t_playtest_game, "generate_ui_kit": gamedev.t_generate_ui_kit,
+        "godot_build": gamedev.t_godot_build,
         "open_preview": pagepreview.t_open_preview, "preview_errors": pagepreview.t_preview_errors, "check_page": browser.t_check_page, "publish_project": gitops.t_publish_project,
         "screenshot_page": browser.t_screenshot_page,
         "propose_plan": planning.t_propose_plan, "read_document": docs.t_read_document, "create_docx": docs.t_create_docx,
         "create_xlsx": docs.t_create_xlsx, "web_search": webtools.t_web_search, "fetch_url": webtools.t_fetch_url,
         "read_3d": model3d.t_read_3d, "make_voxel": model3d.t_make_voxel,
+        "generate_3d_model": generative3d.t_generate_3d_model, "create_pixel_art": pixelart.t_create_pixel_art,
         "convert_doc": docconv.t_convert_doc, "extract_text": docconv.t_extract_text,
         "search_project": rag.t_search_project, "list_symbols": codeintel.t_list_symbols, "find_symbol": codeintel.t_find_symbol, "find_references": codeintel.t_find_references,
         "diagnostics": codeintel.t_diagnostics, "edit_symbol": codeintel.t_edit_symbol, "rename_symbol": codeintel.t_rename_symbol,

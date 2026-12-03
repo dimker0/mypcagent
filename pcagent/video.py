@@ -288,7 +288,7 @@ def t_make_voice(text, output="voice.wav", lang="ru", gender="female"):
         out = out.with_suffix(".wav")
     if not fileops.confirm(f"Озвучить текст в файл {out.relative_to(state.WS).as_posix()}", text[:300]):
         return "Пользователь отклонил."
-    out.parent.mkdir(parents=True, exist_ok=True)
+    fileops.ensure_dirs(out.parent)
     try:
         tts(text, out, lang, gender)
     except state.Cancelled:
@@ -655,7 +655,7 @@ def t_make_video(output="video.mp4", scenes=None, format="auto", fps=30, quality
             return "Не удалось добавить музыку:\n" + e[-600:]
 
         # --- сохранение с возможностью отката ---
-        out.parent.mkdir(parents=True, exist_ok=True)
+        fileops.ensure_dirs(out.parent)
         bak = fileops.backup(out)
         shutil.move(str(final), str(out))
         fileops.set_undo({"kind": "file", "path": str(out), "bak": str(bak) if bak else None})

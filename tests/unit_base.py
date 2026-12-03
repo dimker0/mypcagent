@@ -20,6 +20,7 @@ class UnitCase(unittest.TestCase):
         state.WS = self.ws.resolve()
         state.CFG = {}
         state.ACTIVE = {}
+        state.TASK.update({"start": 0, "id": None})
         state.AUTO = state.PLAN = state.BUSY = False
         state.MESSAGES[:] = [{"role": "system", "content": "SYS"}]
         for coll in (state.TRANSCRIPT, state.UNDO, state.CHANGED, state.PREVIEW_ERRORS, state.PENDING_IMAGES):

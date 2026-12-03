@@ -2,6 +2,7 @@
 """HTTP-сервер интерфейса: страница, события, вход по PIN."""
 import logging
 import json
+import mimetypes
 import os
 import pathlib
 import queue
@@ -121,6 +122,35 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", STATIC_TYPES[name])
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+        elif u.path.startswith("/assets/") and q.get("t", [""])[0] == state.TOKEN and self.authed():
+            relative = urllib.parse.unquote(u.path[len("/assets/"):])
+            try:
+                root = util.safe("assets")
+                target = util.safe((pathlib.Path("assets") / relative).as_posix())
+                if not target.is_relative_to(root.resolve()):
+                    return self.send_error(403)
+                suffix = target.suffix.lower()
+                if suffix not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".glb") or not target.is_file():
+                    return self.send_error(404)
+                max_size = 100 * 1024 * 1024 if suffix == ".glb" else 25 * 1024 * 1024
+                if target.stat().st_size > max_size:
+                    return self.send_error(413)
+                with target.open("rb") as source:
+                    data = source.read(max_size + 1)
+                if len(data) > max_size:
+                    return self.send_error(413)
+            except ValueError:
+                return self.send_error(403)
+            except OSError:
+                return self.send_error(404)
+            content_type = "model/gltf-binary" if suffix == ".glb" else (mimetypes.guess_type(str(target))[0] or "application/octet-stream")
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(data)
         elif u.path.startswith("/shots/") and q.get("t", [""])[0] == state.TOKEN and self.authed():

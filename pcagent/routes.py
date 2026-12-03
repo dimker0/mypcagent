@@ -10,6 +10,8 @@ def _build_routes():
               "mcp_market_search": api_core.api_mcp_market_search, "mcp_market_install": api_core.api_mcp_market_install,
               "sandbox_set": api_core.api_sandbox_set, "stream_stop": api_core.api_stream_stop,
               "skills_sync": api_core.api_skills_sync,
+              "assets_list": api_core.api_assets_list,
+              "creative_3d": api_core.api_creative_3d,
               "editor_read": api_core.api_editor_read, "editor_save": api_core.api_editor_save,
               "rag_status": api_core.api_rag_status, "rag_reindex": api_core.api_rag_reindex, "rag_set": api_core.api_rag_set,
               "confirm": api_core.api_confirm, "diff_answer": api_core.api_diff_answer, "auto": api_core.api_auto, "confirm_mode": api_core.api_confirm_mode, "trusted_folder": api_core.api_trusted_folder,

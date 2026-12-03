@@ -50,6 +50,34 @@ class StaticFiles(unittest.TestCase):
         self.assertIn("editor_save", js)
         self.assertIn("workbenchShow('terminal')", js)
 
+    def test_task_summary_offers_group_undo(self):
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("task-undo", js)
+        self.assertIn("api('undo',{task_id:", js)
+        self.assertIn("it.undo_task", js)
+
+    def test_pixel_art_dialog_exposes_size_type_palette_and_style(self):
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        for element_id in ("pixelart-prompt", "pixelart-width", "pixelart-height",
+                           "pixelart-kind", "pixelart-palette", "pixelart-style"):
+            self.assertIn(f'id="{element_id}"', page)
+        for option in ("value=\"texture\"", "value=\"neon\"", "value=\"outlined\""):
+            self.assertIn(option, page)
+        self.assertIn("create_pixel_art", js)
+        self.assertIn("Открыть GLB", js)
+
+    def test_assets_gallery_and_model_viewer_are_wired(self):
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        for element_id in ("assets-view", "assets-grid", "assets-refresh", "asset-viewer",
+                           "asset-model-stage", "asset-model-canvas"):
+            self.assertIn(f'id="{element_id}"', page)
+        self.assertIn('data-section="assets"', page)
+        self.assertIn("assets_list", js)
+        self.assertIn("import('three')", js)
+        self.assertIn("closeAssetViewer", js)
+
     @unittest.skipUnless(shutil.which("node"), "node не установлен")
     def test_javascript_syntax(self):
         r = subprocess.run(["node", "--check", str(WEB / "app.js")], capture_output=True, text=True)
@@ -85,6 +113,46 @@ class Server(AgentCase):
             self.assertEqual(ctx.exception.code, 404)
         page = urllib.request.urlopen(a.base + "/").read().decode()
         self.assertNotIn("__TOKEN__", page)
+
+    def test_asset_listing_and_authenticated_file_serving_are_confined(self):
+        import os
+
+        assets = pathlib.Path(self.ws) / "assets"
+        nested = assets / "textures"
+        nested.mkdir(parents=True)
+        (nested / "hero sprite.png").write_bytes(b"png-test")
+        (assets / "ship.glb").write_bytes(b"glb-test")
+        (assets / "ignored.txt").write_text("not an asset", encoding="utf-8")
+        outside_assets = pathlib.Path(self.ws) / "outside.png"
+        outside_assets.write_bytes(b"outside")
+        linked = assets / "linked.png"
+        try:
+            os.symlink(outside_assets, linked)
+        except (OSError, NotImplementedError):
+            linked = None
+
+        agent = self.start()
+        response = agent.post("assets_list")
+        self.assertEqual({item["path"] for item in response["assets"]},
+                         {"assets/textures/hero sprite.png", "assets/ship.glb"})
+        self.assertFalse(response["truncated"])
+
+        url = agent.base + "/assets/textures/hero%20sprite.png?t=" + agent.token
+        image = urllib.request.urlopen(url)
+        self.assertEqual(image.status, 200)
+        self.assertEqual(image.headers["Content-Type"], "image/png")
+        self.assertEqual(image.read(), b"png-test")
+        model = urllib.request.urlopen(agent.base + "/assets/ship.glb?t=" + agent.token)
+        self.assertEqual(model.headers["Content-Type"], "model/gltf-binary")
+        self.assertEqual(model.read(), b"glb-test")
+
+        for bad_url in (agent.base + "/assets/ship.glb", agent.base + "/assets/%2e%2e/README.md?t=" + agent.token):
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(bad_url)
+        if linked is not None:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(agent.base + "/assets/linked.png?t=" + agent.token)
+            self.assertEqual(ctx.exception.code, 403)
 
     def test_preview_injects_error_catcher_and_blocks_traversal(self):
         llm = self.serve(FakeLLM("x"))

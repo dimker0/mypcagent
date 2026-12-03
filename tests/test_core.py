@@ -89,6 +89,23 @@ class CoreFlow(AgentCase):
         self.assertFalse(os.path.exists(page))
         self.assertTrue(os.listdir(os.path.join(self.ws, ".agent_trash")))
 
+    def test_task_summary_undo_removes_all_task_changes(self):
+        llm = self.serve(FakeLLM("game"))
+        a = self.start(env={"PC_AGENT_NO_PROBE": "1"})
+        self.cloud(a, llm, "game")
+        a.post("auto", {"value": True})
+        a.clear()
+        a.post("chat", {"message": "Создай браузерную игру"})
+        self.assertTrue(a.wait_idle())
+
+        summary = a.items("summary")[0]
+        self.assertTrue(summary.get("undo_task"), "карточка задачи должна предлагать общий откат")
+        self.assertTrue(os.path.exists(os.path.join(self.ws, "game", "index.html")))
+        result = a.post("undo", {"task_id": summary["undo_task"]})
+        self.assertTrue(result.get("ok"), result)
+        self.assertFalse(os.path.exists(os.path.join(self.ws, "game", "index.html")))
+        self.assertTrue(os.listdir(os.path.join(self.ws, ".agent_trash")))
+
     def test_review_pass_uses_cloud_for_local_work(self):
         cloud, local = self.serve(FakeLLM("cloud")), self.serve(FakeLLM("local"))
         a = self.start(env={"PC_AGENT_NO_PROBE": "1"})

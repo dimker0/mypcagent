@@ -314,7 +314,7 @@ def _write_doc(path, data, suffix, title):
     if not fileops.confirm(f"Создать файл {rel}", title):
         return "Пользователь отклонил."
     bak = fileops.backup(f)
-    f.parent.mkdir(parents=True, exist_ok=True)
+    fileops.ensure_dirs(f.parent)
     f.write_bytes(data)
     fileops.set_undo({"kind": "file", "path": str(f), "bak": str(bak) if bak else None})
     return "Создан: " + rel

@@ -7,7 +7,21 @@ import queue
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-GAME_HTML = "<html><head><title>Игра</title></head><body><canvas id=c></canvas><script src='game.js'></script></body></html>"
+GAME_HTML = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Игра</title><style>canvas{width:min(92vw,480px)}@media(max-width:600px){button{min-height:44px}}</style></head>
+<body><main><h1>Змейка</h1><section id="start-screen"><button id="start">Начать</button></section>
+<canvas id="game"></canvas><button id="pause">Пауза</button><script src="game.js"></script></main></body></html>"""
+GAME_JS = """const startScreen=document.querySelector("#start-screen");
+const startButton=document.querySelector("#start");
+const pauseButton=document.querySelector("#pause");
+let paused=true;
+let score=Number(localStorage.getItem("game-score")||0);
+startButton.addEventListener("click",()=>{paused=false;startScreen.hidden=true;});
+pauseButton.addEventListener("click",()=>{paused=!paused;pauseButton.textContent=paused?"Продолжить":"Пауза";localStorage.setItem("game-score",String(score));});
+document.querySelector("#game").addEventListener("touchstart",event=>event.preventDefault(),{passive:false});
+"""
+BROKEN_PAGE_HTML = "<html><head><title>Игра</title></head><body><canvas id=c></canvas><script src='game.js'></script></body></html>"
 MODELS = ["native", "dumb", "game", "game-ask", "script", "trunc", "video", "video-long", "burn", "burn-nousage",
           "loop", "stopper", "asker", "silent", "editor", "mcp", "rulesmaker", "shell"]
 
@@ -156,7 +170,7 @@ class FakeLLM(_Server):
                     say("Игра создана. Хотите, чтобы я добавил музыку?" if model == "game-ask" else "Игра создана.")
             elif lu.startswith("[АВТОПИЛОТ]"):
                 if n_tools == 0:
-                    call("write_file", {"path": "game/game.js", "content": "console.log('ok')"})
+                    call("write_file", {"path": "game/game.js", "content": GAME_JS})
                 else:
                     say("Готово: добавил game.js.")
             else:
@@ -234,7 +248,7 @@ class FakeLLM(_Server):
                 say("Видео готово: result.mp4")
         elif model == "script":
             if n_tools == 0:
-                call("write_file", {"path": "index.html", "content": GAME_HTML})
+                call("write_file", {"path": "index.html", "content": BROKEN_PAGE_HTML})
             elif n_tools == 1:
                 call("open_preview", {})
             else:

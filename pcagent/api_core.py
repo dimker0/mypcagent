@@ -4,6 +4,7 @@ import logging
 import hashlib
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import threading
@@ -75,6 +76,93 @@ def api_skills_sync(b):
         log.warning("Не удалось обновить upstream skills: %s", exc)
         return {"error": str(exc)}, 502
     return {"ok": True, "repositories": repositories}, 200
+
+
+def api_assets_list(b):
+    try:
+        assets = util.safe("assets")
+    except ValueError as exc:
+        return {"error": str(exc)}, 400
+    if not assets.exists():
+        return {"assets": []}, 200
+    if not assets.is_dir():
+        return {"error": "Путь assets существует, но это не папка."}, 400
+    root = assets.resolve()
+    images = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
+    models = {".glb"}
+    found = []
+    for current, dirs, files in os.walk(root, followlinks=False):
+        current_path = pathlib.Path(current)
+        dirs[:] = sorted(name for name in dirs
+                         if not name.startswith(".") and not (current_path / name).is_symlink())
+        for name in sorted(files, key=str.lower):
+            path = current_path / name
+            suffix = path.suffix.lower()
+            if path.is_symlink() or suffix not in images | models:
+                continue
+            try:
+                resolved = util.safe(path.relative_to(state.WS).as_posix())
+                if not resolved.is_relative_to(root):
+                    continue
+                size = resolved.stat().st_size
+            except (OSError, ValueError):
+                continue
+            max_size = 100 * 1024 * 1024 if suffix in models else 25 * 1024 * 1024
+            if size > max_size:
+                continue
+            found.append({"path": resolved.relative_to(state.WS).as_posix(),
+                          "kind": "model" if suffix in models else "image", "size": size})
+            if len(found) >= 300:
+                return {"assets": found, "truncated": True}, 200
+    return {"assets": found, "truncated": False}, 200
+
+
+def api_creative_3d(b):
+    settings = state.CFG.get("creative_3d")
+    if not isinstance(settings, dict):
+        settings = {}
+    provider = None
+    if "provider" in b:
+        provider = str(b.get("provider") or "").lower()
+        if provider not in ("meshy", "replicate"):
+            return {"error": "Выбери Meshy или Replicate."}, 400
+    credentials = {}
+    for field in ("meshy_api_key", "replicate_api_key"):
+        if field in b:
+            value = str(b.get(field) or "").strip()
+            if len(value) > 500:
+                return {"error": "API-ключ слишком длинный."}, 400
+            credentials[field] = value
+    model = None
+    if "replicate_model" in b:
+        model = str(b.get("replicate_model") or "").strip()
+        if model and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", model):
+            return {"error": "Модель Replicate должна иметь формат владелец/модель."}, 400
+    state.CFG["creative_3d"] = settings
+    if provider is not None:
+        settings["provider"] = provider
+    for field, value in credentials.items():
+        if value:
+            settings[field] = value
+    if b.get("clear_meshy_key") is True:
+        settings.pop("meshy_api_key", None)
+    if b.get("clear_replicate_key") is True:
+        settings.pop("replicate_api_key", None)
+    if model is not None:
+        if model:
+            settings["replicate_model"] = model
+        else:
+            settings.pop("replicate_model", None)
+    if any(key in b for key in ("provider", "meshy_api_key", "replicate_api_key",
+                                "clear_meshy_key", "clear_replicate_key", "replicate_model")):
+        config.save_cfg()
+    return {
+        "ok": True,
+        "provider": settings.get("provider", "meshy"),
+        "meshy_configured": bool(settings.get("meshy_api_key") or os.environ.get("MESHY_API_KEY")),
+        "replicate_configured": bool(settings.get("replicate_api_key") or os.environ.get("REPLICATE_API_TOKEN")),
+        "replicate_model": settings.get("replicate_model", ""),
+    }, 200
 
 
 def api_rag_set(b):
@@ -244,10 +332,19 @@ def api_local_setup(b):
 def api_undo(b):
     if state.BUSY:
         return {"error": "Сначала останови агента."}, 409
+    task_id = b.get("task_id")
+    if task_id:
+        err = fileops.do_undo_task(task_id)
+        if err:
+            return {"error": err}, 400
+        persist.save_chat()
+        return {"ok": True}, 200
     rid = b.get("id")
     if rid == "last":
         rid = list(state.UNDO)[-1] if state.UNDO else None
     err = fileops.do_undo(rid)
+    if not err:
+        persist.save_chat()
     return ({"error": err}, 400) if err else ({"ok": True}, 200)
 
 

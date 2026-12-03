@@ -2,10 +2,12 @@
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ПК-агент</title>
-<link rel="stylesheet" href="/static/style.css"></head><body>
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script></head><body>
 <aside id="sidebar">
   <nav id="menu-groups" class="menu-groups" aria-label="Меню">
     <button data-section="chat">Чат</button>
+    <button data-section="assets">Ассеты</button>
     <button data-section="actions">Действия</button>
     <button data-section="settings">Настройки</button>
   </nav>
@@ -37,7 +39,9 @@
     <div class="tool-group">
       <div class="section-caption">Создать</div>
       <div class="tools-grid">
-        <button id="gamebtn" class="game-action">🎮 Игра</button>
+        <button id="gamebtn" class="game-action" title="Создать игру">🎮 Создать игру</button>
+        <button id="model3dbtn" title="Сгенерировать 3D-модель" aria-label="Сгенерировать 3D-модель">📦 3D-модель</button>
+        <button id="pixelartbtn" title="Сделать пиксель-арт" aria-label="Сделать пиксель-арт">🎨 Пиксель-арт</button>
         <button id="videobtn" class="video-action">🎬 Видео</button>
       </div>
     </div>
@@ -60,6 +64,20 @@
   <details id="advanced" class="side-section advanced-section"><summary class="dim">⚙ Дополнительные настройки</summary>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
     <button id="probe">🔧 Проверить, умеет ли модель создавать файлы</button>
+    <div class="section-caption">Генерация 3D-моделей</div>
+    <label>Провайдер
+      <select id="creative3d-provider">
+        <option value="meshy">Meshy</option>
+        <option value="replicate">Replicate</option>
+      </select>
+    </label>
+    <input type="password" id="meshy-api-key" autocomplete="new-password" placeholder="Ключ Meshy (оставь пустым, чтобы не менять)">
+    <label><input type="checkbox" id="meshy-key-clear"> Удалить сохранённый ключ Meshy</label>
+    <input type="password" id="replicate-api-key" autocomplete="new-password" placeholder="Токен Replicate (оставь пустым, чтобы не менять)">
+    <label><input type="checkbox" id="replicate-key-clear"> Удалить сохранённый токен Replicate</label>
+    <input type="text" id="replicate-model" placeholder="Модель Replicate: владелец/модель">
+    <button id="creative3d-save">Сохранить настройки 3D</button>
+    <div id="creative3d-status" class="dim" role="status"></div>
     <label><input type="checkbox" id="forcetext"> Всегда использовать текстовый режим инструментов</label>
     <div class="dim">Бюджет контекста: <b id="token-budget-value">200k</b></div>
     <input type="range" id="token-budget" min="0" max="9" step="1" value="7" aria-label="Бюджет контекста">
@@ -107,6 +125,14 @@
     <div class="topbar-title"><div class="eyebrow">ПК-АГЕНТ · РАБОЧАЯ ОБЛАСТЬ</div><h2>Чат с агентом</h2></div>
     <div class="topbar-note">Проекты, файлы и задачи — в одном месте</div>
   </header>
+  <section id="assets-view" aria-label="Ассеты проекта" hidden>
+    <div class="assets-toolbar">
+      <div><h2>Ассеты проекта</h2><div class="dim">Изображения и GLB-модели из папки assets/</div></div>
+      <button id="assets-refresh" type="button">↻ Обновить</button>
+    </div>
+    <div id="assets-status" class="dim" role="status"></div>
+    <div id="assets-grid" class="assets-grid"></div>
+  </section>
   <div id="hello">
     <div class="welcome-mark">✦</div>
     <div class="eyebrow">ПОМОЩНИК ДЛЯ ТВОЕГО ПРОЕКТА</div>
@@ -222,6 +248,33 @@
   <label><input type="checkbox" id="gamepub"> После создания опубликовать (нужен адрес в «История и публикация»)</label>
   <div class="row"><button id="gamego" style="background:#2b5cc4">🚀 Запустить автопилот</button><button id="gameclose">Закрыть</button></div>
 </div></div>
+<div id="pixelart"><div>
+  <h2 style="margin:0">🎨 Создать пиксель-арт</h2>
+  <div class="dim">Выбери спрайт или тайл, размер и стиль. PNG будет создан локально в assets/.</div>
+  <textarea id="pixelart-prompt" rows="2" placeholder="Что нарисовать: например, лесной тайл или героя в плаще"></textarea>
+  <div class="row">
+    <label>Ширина <input id="pixelart-width" type="number" min="8" max="256" value="32"></label>
+    <label>Высота <input id="pixelart-height" type="number" min="8" max="256" value="32"></label>
+  </div>
+  <label>Тип
+    <select id="pixelart-kind"><option value="sprite">Спрайт</option><option value="texture">Тайл / текстура</option><option value="auto">Авто</option></select>
+  </label>
+  <label>Палитра
+    <select id="pixelart-palette"><option value="auto">Авто по описанию</option><option value="water">Вода</option><option value="fire">Огонь</option><option value="grass">Трава</option><option value="stone">Камень</option><option value="pastel">Пастель</option><option value="neon">Неон</option><option value="monochrome">Монохром</option></select>
+  </label>
+  <label>Стиль
+    <select id="pixelart-style"><option value="classic">Классический</option><option value="outlined">С контуром</option><option value="monochrome">Монохром</option></select>
+  </label>
+  <div class="row"><button id="pixelart-go" class="primary">Продолжить в чате</button><button id="pixelart-close">Закрыть</button></div>
+</div></div>
+<div id="asset-viewer" role="dialog" aria-modal="true" aria-labelledby="asset-viewer-title">
+  <div class="asset-viewer-card">
+    <div class="assets-toolbar"><h2 id="asset-viewer-title">Просмотр ассета</h2><button id="asset-viewer-close" type="button" aria-label="Закрыть">✕</button></div>
+    <div id="asset-viewer-status" class="dim" role="status"></div>
+    <img id="asset-viewer-image" alt="" hidden>
+    <div id="asset-model-stage" hidden><canvas id="asset-model-canvas"></canvas></div>
+  </div>
+</div>
 <div id="video"><div>
   <h2 style="margin:0">🎬 Создать видео из файлов</h2>
   <div class="dim">Положи фото, видеоклипы, музыку и текст (сценарий) в рабочую папку или перетащи файлы в это окно. Агент сам продумает ролик, соберёт, проверит и исправит.</div>

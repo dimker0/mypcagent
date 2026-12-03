@@ -1,7 +1,8 @@
 const $=s=>document.querySelector(s);
 const chat=$('#chat'),input=$('#input'),sendBtn=$('#send');
 let els={},items={},busy=false,configured=false,servers=[],PROF={},engine='',effectiveContextBudget=0;
-const NAMES={list_media:'Просмотр медиафайлов',make_video:'Создание видео',make_voice:'Озвучка',check_video:'Проверка видео',publish_project:'Публикация',check_page:'Автопроверка страницы',screenshot_page:'Скриншот',read_document:'Чтение документа',create_docx:'Создание Word',create_xlsx:'Создание Excel',web_search:'Поиск в интернете',fetch_url:'Чтение страницы',open_preview:'Предпросмотр',preview_errors:'Ошибки страницы',list_dir:'Просмотр папки',read_file:'Чтение файла',write_file:'Запись файла',edit_file:'Правка файла',make_dir:'Создание папки',move_file:'Перемещение',delete_file:'Удаление',search:'Поиск',run_command:'Команда'};
+let savedChatDisplay=null,assetRenderer=null,assetFrame=0,assetResize=null,assetScene=null,assetViewSeq=0;
+const NAMES={list_media:'Просмотр медиафайлов',make_video:'Создание видео',make_voice:'Озвучка',check_video:'Проверка видео',publish_project:'Публикация',check_page:'Автопроверка страницы',screenshot_page:'Скриншот',read_document:'Чтение документа',create_docx:'Создание Word',create_xlsx:'Создание Excel',web_search:'Поиск в интернете',fetch_url:'Чтение страницы',open_preview:'Предпросмотр',preview_errors:'Ошибки страницы',list_dir:'Просмотр папки',read_file:'Чтение файла',write_file:'Запись файла',edit_file:'Правка файла',make_dir:'Создание папки',move_file:'Перемещение',delete_file:'Удаление',search:'Поиск',run_command:'Команда',run_blender:'Запуск Blender',generate_3d_model:'Генерация 3D-модели',create_pixel_art:'Создание пиксель-арта'};
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 function md(s){return s.split('```').map((p,i)=>{
   if(i%2)return '<pre><code>'+esc(p.replace(/^[\w+#.-]*\n/,''))+'</code></pre>';
@@ -127,6 +128,16 @@ function scrollDown(force){if(force||chat.scrollHeight-chat.scrollTop-chat.clien
 function fillTool(el,it){
   const done=it.result!==null&&it.result!==undefined;
   el.innerHTML='<summary>'+(done?'✓':'⏳')+' <b>'+esc(NAMES[it.name]||it.name)+'</b> <span class="br">'+esc(brief(it.args).slice(0,90))+'</span>'+(it.undo?'<button class="ub">↩ Отменить</button>':'')+(it.undone?' <span class="dim">↩ отменено</span>':'')+'</summary><pre>'+esc(JSON.stringify(it.args,null,1).slice(0,3000))+'</pre>'+(done?'<pre class="res">'+esc(it.result)+'</pre>':'');
+  if(done&&typeof it.result==='string'){
+    const match=it.result.match(/^(?:3D-модель создана|Пиксель-арт создан): ([^\r\n]+)$/m);
+    if(match){
+      const path=match[1].trim();
+      const open=document.createElement('button');open.className='open-generated';
+      open.textContent=it.name==='generate_3d_model'?'Открыть GLB':'Открыть PNG';
+      open.onclick=async()=>{const r=await api('open',{path});if(r.error)toast(r.error);};
+      el.appendChild(open);
+    }
+  }
 }
 function fillConfirm(el,it){
   el.className='confirm '+it.state;
@@ -145,6 +156,31 @@ function fillPlan(el,it){
     el.querySelector('.go').onclick=()=>api('plan',{id:it.id,answer:'yes',text:ta.value});
     el.querySelector('.no').onclick=()=>api('plan',{id:it.id,answer:'no'});
   }else el.innerHTML='<b>'+(it.state==='yes'?'✅ План утверждён':'⛔ План отклонён')+'</b><pre>'+esc(it.steps)+'</pre>';
+}
+function fillSummary(el,it){
+  el.className='task-summary';
+  el.innerHTML='';
+  const files=it.files||[];
+  const title=document.createElement('b');title.textContent=`Готово · файлы в задаче: ${files.length}`;el.appendChild(title);
+  const list=document.createElement('ul');
+  files.slice(0,12).forEach(file=>{
+    const path=typeof file==='string'?file:file.path;
+    const row=document.createElement('li');row.className='task-summary-file';
+    const name=document.createElement('span');name.textContent=path;row.appendChild(name);
+    if(typeof file==='string'||file.openable){
+      const open=document.createElement('button');open.textContent='Открыть';open.onclick=async()=>{const r=await api('open',{path});if(r.error)toast(r.error);};
+      row.appendChild(open);
+    }
+    list.appendChild(row);
+  });
+  if(files.length>12){const more=document.createElement('li');more.className='dim';more.textContent=`И ещё файлов: ${files.length-12}`;list.appendChild(more);}
+  el.appendChild(list);
+  if(it.undo_task){
+    const undo=document.createElement('button');undo.className='task-undo';undo.dataset.taskUndo=it.undo_task;
+    undo.textContent='↩ Отменить все изменения задачи';el.appendChild(undo);
+  }else if(it.undone){
+    const status=document.createElement('span');status.className='dim';status.textContent='↩ Изменения задачи отменены';el.appendChild(status);
+  }
 }
 function showCtx(c){const el=$('#ctx');if(!c){el.textContent='';return;}effectiveContextBudget=c.budget||0;el.textContent='Контекст '+c.pct+'%'+(c.warning?' ⚠':'');el.title=c.warning||'';el.style.color=c.pct>=80?'var(--bad)':c.pct>=60?'var(--warn)':'var(--dim)';}
 function fmtN(n){if(n>=1e6)return (n/1e6).toFixed(n%1e6?1:0)+'M';if(n>=1e3)return (n/1e3).toFixed(n%1e3?1:0)+'k';return String(n);}
@@ -173,24 +209,7 @@ function addItem(it){
   else if(it.role==='image'){el=document.createElement('div');el.className='linkcard';el.innerHTML='📷 '+esc(it.title)+'<br><img style="max-width:100%;border-radius:8px;margin-top:6px;cursor:zoom-in" src="'+esc(it.url)+'?t='+TOKEN+'">';el.querySelector('img').onclick=e=>window.open(e.target.src,'_blank');}
   else if(it.role==='plan'){el=document.createElement('div');fillPlan(el,it);}
   else if(it.role==='diff'){el=document.createElement('div');fillDiff(el,it);}
-  else if(it.role==='summary'){
-    el=document.createElement('section');el.className='task-summary';
-    const files=it.files||[];
-    const title=document.createElement('b');title.textContent=`Готово · файлы в задаче: ${files.length}`;el.appendChild(title);
-    const list=document.createElement('ul');
-    files.slice(0,12).forEach(file=>{
-      const path=typeof file==='string'?file:file.path;
-      const row=document.createElement('li');row.className='task-summary-file';
-      const name=document.createElement('span');name.textContent=path;row.appendChild(name);
-      if(typeof file==='string'||file.openable){
-        const open=document.createElement('button');open.textContent='Открыть';open.onclick=async()=>{const r=await api('open',{path});if(r.error)toast(r.error);};
-        row.appendChild(open);
-      }
-      list.appendChild(row);
-    });
-    if(files.length>12){const more=document.createElement('li');more.className='dim';more.textContent=`И ещё файлов: ${files.length-12}`;list.appendChild(more);}
-    el.appendChild(list);
-  }
+  else if(it.role==='summary'){el=document.createElement('section');fillSummary(el,it);}
   else if(it.role==='link'){el=document.createElement('div');el.className='linkcard';el.innerHTML='▶ <a target="_blank" rel="noopener" href="'+esc(hostUrl(it.url))+'">Открыть в браузере: '+esc(it.title)+'</a>';}
   else{el=document.createElement('div');el.className=it.role;el.textContent=it.text;}
   items[it.id]=it;els[it.id]=el;chat.appendChild(el);refreshPendingStatus();
@@ -204,6 +223,111 @@ function renderTree(list){
     d.onclick=async()=>{if(f.d){const r=await api('open',{path:f.p});if(r.error)toast(r.error);}else{editorOpen(f.p);setSidebarOpen(false);}};
     t.appendChild(d);});
 }
+function assetUrl(path){return '/assets/'+path.split('/').map(encodeURIComponent).join('/')+'?t='+encodeURIComponent(TOKEN);}
+async function loadAssets(){
+  const status=$('#assets-status'),grid=$('#assets-grid');
+  status.textContent='Загружаю список ассетов…';grid.innerHTML='';
+  const r=await api('assets_list');
+  if(r.error){status.textContent=r.error;return;}
+  const assets=r.assets||[];
+  status.textContent=assets.length?`Файлов: ${assets.length}${r.truncated?' · показана первая часть списка':''}`:'В assets/ пока нет изображений или GLB-моделей.';
+  assets.forEach(asset=>{
+    const card=document.createElement('article');card.className='asset-card';
+    const button=document.createElement('button');button.className='asset-open';button.type='button';
+    button.setAttribute('aria-label',(asset.kind==='model'?'Открыть 3D-модель ':'Открыть изображение ')+asset.path);
+    if(asset.kind==='image'){
+      const image=document.createElement('img');image.src=assetUrl(asset.path);image.alt=asset.path;image.loading='lazy';
+      button.appendChild(image);
+    }else{
+      const model=document.createElement('span');model.className='asset-model-icon';model.textContent='3D';button.appendChild(model);
+    }
+    const name=document.createElement('span');name.className='asset-name';name.textContent=asset.path.split('/').pop();name.title=asset.path;
+    const info=document.createElement('span');info.className='dim';info.textContent=(asset.kind==='model'?'GLB':'Изображение')+' · '+Math.ceil(asset.size/1024)+' КБ';
+    button.onclick=()=>openAsset(asset);card.append(button,name,info);grid.appendChild(card);
+  });
+  if(r.truncated)status.textContent+=' · список ограничен 300 файлами';
+}
+function disposeAssetRenderer(){
+  if(assetFrame)cancelAnimationFrame(assetFrame);
+  assetFrame=0;
+  if(assetResize)window.removeEventListener('resize',assetResize);
+  assetResize=null;
+  if(assetScene)disposeAssetScene(assetScene);
+  assetScene=null;
+  if(assetRenderer)assetRenderer.dispose();
+  assetRenderer=null;
+}
+function disposeAssetScene(root){
+  root.traverse(object=>{
+    if(object.geometry)object.geometry.dispose();
+    if(object.material)(Array.isArray(object.material)?object.material:[object.material]).forEach(material=>{
+      Object.values(material).forEach(value=>{if(value&&value.isTexture)value.dispose();});
+      material.dispose();
+    });
+  });
+}
+async function openAsset(asset){
+  closeAssetViewer();
+  const generation=assetViewSeq;
+  $('#asset-viewer-title').textContent=asset.path;
+  $('#asset-viewer-status').textContent='';
+  $('#asset-viewer').style.display='flex';
+  const image=$('#asset-viewer-image'),stage=$('#asset-model-stage');
+  image.hidden=asset.kind!=='image';stage.hidden=asset.kind!=='model';
+  if(asset.kind==='image'){
+    image.src=assetUrl(asset.path);
+    image.onerror=()=>{$('#asset-viewer-status').textContent='Не удалось загрузить изображение.';};
+    return;
+  }
+  $('#asset-viewer-status').textContent='Загружаю Three.js и GLB-модель… Для этого нужен доступ к CDN.';
+  try{
+    const THREE=await import('three');
+    const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+    if(generation!==assetViewSeq)return;
+    const canvas=$('#asset-model-canvas');
+    const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+    assetRenderer=renderer;
+    const scene=new THREE.Scene();assetScene=scene;
+    scene.background=new THREE.Color('#11151e');
+    scene.add(new THREE.HemisphereLight(0xffffff,0x35405b,2));
+    const keyLight=new THREE.DirectionalLight(0xffffff,2.2);keyLight.position.set(4,6,5);scene.add(keyLight);
+    const camera=new THREE.PerspectiveCamera(42,1,0.01,1000);camera.position.set(3,2.4,4);
+    let model=null;
+    const resize=()=>{
+      const width=Math.max(1,stage.clientWidth),height=Math.max(1,stage.clientHeight);
+      renderer.setSize(width,height,false);camera.aspect=width/height;camera.updateProjectionMatrix();
+    };
+    assetResize=resize;window.addEventListener('resize',resize);resize();
+    new GLTFLoader().load(assetUrl(asset.path),gltf=>{
+      if(generation!==assetViewSeq){disposeAssetScene(gltf.scene);return;}
+      model=gltf.scene;
+      const bounds=new THREE.Box3().setFromObject(model),center=bounds.getCenter(new THREE.Vector3());
+      const size=bounds.getSize(new THREE.Vector3()),largest=Math.max(size.x,size.y,size.z,0.001);
+      model.position.sub(center);model.scale.setScalar(2.6/largest);scene.add(model);
+      camera.position.set(3.2,2.4,4.2);camera.lookAt(0,0,0);
+      $('#asset-viewer-status').textContent='Модель загружена · автоматическое вращение.';
+    },undefined,error=>{
+      if(generation===assetViewSeq)$('#asset-viewer-status').textContent='Не удалось прочитать GLB: '+String(error&&error.message||error);
+    });
+    const animate=()=>{
+      if(generation!==assetViewSeq)return;
+      if(model)model.rotation.y+=0.005;
+      renderer.render(scene,camera);assetFrame=requestAnimationFrame(animate);
+    };
+    animate();
+  }catch(error){
+    if(generation===assetViewSeq)$('#asset-viewer-status').textContent='Предпросмотр недоступен: не удалось загрузить Three.js. Проверь подключение к интернету. '+String(error&&error.message||error);
+  }
+}
+function closeAssetViewer(){
+  assetViewSeq++;disposeAssetRenderer();
+  $('#asset-viewer').style.display='none';
+  $('#asset-viewer-image').removeAttribute('src');
+}
+$('#assets-refresh').onclick=loadAssets;
+$('#asset-viewer-close').onclick=closeAssetViewer;
+$('#asset-viewer').addEventListener('click',event=>{if(event.target===$('#asset-viewer'))closeAssetViewer();});
 function setBusy(b,l){busy=b;if(l!==undefined)engine=l;sendBtn.textContent=b?'Стоп':'Отправить';sendBtn.className=b?'stop':'';$('#stt').setAttribute('aria-busy',String(b));$('#stt').textContent=b?'Агент работает'+(engine?' ('+engine+')':'')+'…':'';}
 function renderProfiles(p,mode){
   PROF=p||{};const box=$('#pm');box.innerHTML='';
@@ -217,8 +341,17 @@ function renderProfiles(p,mode){
   });
   const m=$('#mode');m.options[0].disabled=Object.keys(PROF).length<2;m.options[1].disabled=!PROF.cloud;m.options[2].disabled=!PROF.local;m.value=mode||'auto';
 }
+async function loadCreative3d(){
+  const r=await api('creative_3d');
+  if(r.error){$('#creative3d-status').textContent=r.error;return;}
+  $('#creative3d-provider').value=r.provider||'meshy';
+  $('#replicate-model').value=r.replicate_model||'';
+  $('#creative3d-status').textContent='Meshy: '+(r.meshy_configured?'ключ настроен':'ключ не задан')+
+    ' · Replicate: '+(r.replicate_configured?'токен настроен':'токен не задан');
+}
 function onEvent(e){
   if(e.type==='snapshot'){
+    loadCreative3d();
     editorResetWorkspace(e.workspace);
     $('#ws').textContent=e.workspace;$('#auto').checked=e.auto;$('#plan').checked=e.plan;$('#pin').value=e.prices[0]??'';$('#pout').value=e.prices[1]??'';renderProfiles(e.profiles,e.mode);
     chat.innerHTML='';els={};items={};e.transcript.forEach(addItem);
@@ -239,7 +372,7 @@ function onEvent(e){
     $('#setup').style.display=e.configured?'none':'flex';scrollDown(true);
   }else if(e.type==='item')addItem(e.item);
   else if(e.type==='delta'){const el=els[e.id];if(el){el.dataset.raw+=e.delta;el.innerHTML=md(el.dataset.raw);scrollDown();}}
-  else if(e.type==='update'){const it=Object.assign(items[e.id]||{},e.patch),el=els[e.id];if(el){if(it.role==='tool')fillTool(el,it);else if(it.role==='confirm')fillConfirm(el,it);else if(it.role==='plan')fillPlan(el,it);else if(it.role==='diff')fillDiff(el,it);else if(it.role==='assistant'){el.dataset.raw=it.text||'';el.innerHTML=md(el.dataset.raw);}}refreshPendingStatus();scrollDown();}
+  else if(e.type==='update'){const it=Object.assign(items[e.id]||{},e.patch),el=els[e.id];if(el){if(it.role==='tool')fillTool(el,it);else if(it.role==='confirm')fillConfirm(el,it);else if(it.role==='plan')fillPlan(el,it);else if(it.role==='diff')fillDiff(el,it);else if(it.role==='summary')fillSummary(el,it);else if(it.role==='assistant'){el.dataset.raw=it.text||'';el.innerHTML=md(el.dataset.raw);}}refreshPendingStatus();scrollDown();}
   else if(e.type==='tree')renderTree(e.items);
   else if(e.type==='auto')$('#auto').checked=e.value;
   else if(e.type==='busy')setBusy(e.value,e.engine);
@@ -254,8 +387,17 @@ function onEvent(e){
   else if(e.type==='mode')$('#mode').value=e.value;
   else if(e.type==='profiles'){renderProfiles(e.profiles,e.mode);$('#forcetext').checked=!!e.force_text;}
 }
-chat.addEventListener('click',async e=>{const b=e.target.closest('.ub');if(!b)return;e.preventDefault();e.stopPropagation();
-  const d=b.closest('details');const id=Object.keys(els).find(k=>els[k]===d);const r=await api('undo',{id:items[id].undo});if(r.error)toast(r.error);});
+chat.addEventListener('click',async e=>{
+  const taskButton=e.target.closest('.task-undo');
+  if(taskButton){
+    taskButton.disabled=true;
+    const r=await api('undo',{task_id:taskButton.dataset.taskUndo});
+    if(r.error){toast(r.error);taskButton.disabled=false;}
+    return;
+  }
+  const b=e.target.closest('.ub');if(!b)return;e.preventDefault();e.stopPropagation();
+  const d=b.closest('details');const id=Object.keys(els).find(k=>els[k]===d);const r=await api('undo',{id:items[id].undo});if(r.error)toast(r.error);
+});
 const es=new EventSource('/api/events?t='+TOKEN);
 es.onmessage=m=>onEvent(JSON.parse(m.data));
 async function send(){
@@ -286,10 +428,20 @@ $('#menu').onclick=()=>setSidebarOpen(!sidebar.classList.contains('open'));
 $('#sidebar-close').onclick=()=>setSidebarOpen(false);
 $('#sidebar-backdrop').onclick=()=>setSidebarOpen(false);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sidebar.classList.contains('open'))setSidebarOpen(false);});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#asset-viewer').style.display==='flex')closeAssetViewer();});
 document.querySelectorAll('#menu-groups button').forEach(button=>{
   button.onclick=()=>{
     const section=button.dataset.section;
     setSidebarOpen(false);
+    if(section==='assets'){
+      if(savedChatDisplay===null)savedChatDisplay=['#hello','#workbench','#chat'].map(id=>$(id).style.display);
+      $('#hello').style.display='none';$('#workbench').style.display='none';$('#chat').style.display='none';
+      $('#assets-view').hidden=false;loadAssets();return;
+    }
+    if(savedChatDisplay!==null){
+      ['#hello','#workbench','#chat'].forEach((id,index)=>$(id).style.display=savedChatDisplay[index]);
+      savedChatDisplay=null;$('#assets-view').hidden=true;
+    }
     if(section==='chat'){$('#input').focus();return;}
     const target=section==='actions'?$('#actions-tools'):$('#settings-mode');
     target.scrollIntoView({block:'start',behavior:'smooth'});
@@ -481,6 +633,32 @@ $('#gameclose').onclick=()=>$('#game').style.display='none';
 document.querySelectorAll('#game .chips button').forEach(b=>b.onclick=()=>{gameGenre=b.textContent;document.querySelectorAll('#game .chips button').forEach(x=>x.style.outline='');b.style.outline='2px solid var(--acc)';});
 $('#gamego').onclick=async()=>{const r=await api('make_game',{idea:$('#gameidea').value,genre:gameGenre,publish:$('#gamepub').checked});
   if(r.error){toast(r.error);return;}$('#game').style.display='none';$('#gameidea').value='';if(r.autopilot===false)toast('Автопилот отключён: задание идёт в обычном режиме (с подтверждениями)');};
+function quickPrompt(text){input.value=text;input.focus();autosize();}
+$('#model3dbtn').onclick=()=>quickPrompt('Создай 3D-модель для игры через инструмент generate_3d_model. Сначала уточни у меня описание модели и при необходимости изображение-референс; сохраняй результат в assets/. После создания предложи открыть GLB-файл.');
+$('#pixelartbtn').onclick=()=>$('#pixelart').style.display='flex';
+$('#pixelart-close').onclick=()=>$('#pixelart').style.display='none';
+$('#pixelart-go').onclick=()=>{
+  const prompt=$('#pixelart-prompt').value.trim();
+  const width=Number($('#pixelart-width').value),height=Number($('#pixelart-height').value);
+  if(!prompt){toast('Опиши спрайт или текстуру.');return;}
+  if(!Number.isInteger(width)||!Number.isInteger(height)||width<8||height<8||width>256||height>256){toast('Размеры должны быть от 8 до 256 пикселей.');return;}
+  const args={prompt,width,height,kind:$('#pixelart-kind').value,palette:$('#pixelart-palette').value,style:$('#pixelart-style').value};
+  quickPrompt('Создай PNG через инструмент create_pixel_art с параметрами '+JSON.stringify(args)+'. Сохрани результат в assets/.');
+  $('#pixelart').style.display='none';
+};
+$('#creative3d-save').onclick=async()=>{
+  const body={provider:$('#creative3d-provider').value,replicate_model:$('#replicate-model').value};
+  if($('#meshy-api-key').value)body.meshy_api_key=$('#meshy-api-key').value;
+  if($('#replicate-api-key').value)body.replicate_api_key=$('#replicate-api-key').value;
+  if($('#meshy-key-clear').checked)body.clear_meshy_key=true;
+  if($('#replicate-key-clear').checked)body.clear_replicate_key=true;
+  $('#creative3d-status').textContent='Сохраняю…';
+  const r=await api('creative_3d',body);
+  if(r.error){$('#creative3d-status').textContent=r.error;return;}
+  $('#meshy-api-key').value='';$('#replicate-api-key').value='';
+  $('#meshy-key-clear').checked=false;$('#replicate-key-clear').checked=false;
+  loadCreative3d();
+};
 $('#skills-sync').onclick=async()=>{const b=$('#skills-sync');b.disabled=true;b.textContent='↻ Обновление…';try{const r=await api('skills_sync');if(r.error)toast(r.error);else toast('Скиллы обновлены: '+r.repositories.join(', '));}finally{b.disabled=false;b.textContent='↻ Обновить скиллы';}};
 $('#compact').onclick=async()=>{const r=await api('compact');if(r.error)toast(r.error);};
 ['#ctxlocal','#ctxcloud'].forEach(i=>$(i).onchange=()=>api('ctx_set',{local:$('#ctxlocal').value,cloud:$('#ctxcloud').value}));

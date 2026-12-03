@@ -26,9 +26,29 @@ def set_undo(rec):
     for k in ("path", "dst", "src", "orig"):
         if k in rec:
             state.CHANGED.add(rec[k])
+    task_id = state.TASK.get("id")
+    if task_id:
+        rec["task_id"] = task_id
     rid = util.uid()
     state.UNDO[rid] = rec
     state.LAST_UNDO[0] = rid
+
+
+def ensure_dirs(path):
+    """Создаёт недостающие папки рабочей области и регистрирует их для отката."""
+    directory = pathlib.Path(path).resolve()
+    workspace = pathlib.Path(state.WS).resolve()
+    if directory != workspace and not directory.is_relative_to(workspace):
+        raise ValueError("Папка вне рабочей папки.")
+    missing = []
+    current = directory
+    while current != workspace and not current.exists():
+        missing.append(current)
+        current = current.parent
+    for created in reversed(missing):
+        created.mkdir()
+        if state.TASK.get("id"):
+            set_undo({"kind": "dir", "created_dir": str(created)})
 
 
 def trash_move(f):
@@ -39,7 +59,7 @@ def trash_move(f):
     return dst
 
 
-def confirm(title, detail="", force=False):
+def confirm(title, detail="", force=False, detail_limit=1500):
     confirm_mode = state.CFG.get("confirm_mode", "danger")
     trusted_folder = bool(state.CFG.get("trusted_folder"))
     if (state.AUTO or confirm_mode == "auto" or (confirm_mode == "danger" and trusted_folder)) and not force:
@@ -47,7 +67,8 @@ def confirm(title, detail="", force=False):
     cid = util.uid()
     ev = threading.Event()
     state.PENDING[cid] = {"ev": ev, "ans": "no"}
-    events.add_item({"role": "confirm", "id": cid, "title": title, "detail": detail[:1500], "state": "pending"})
+    events.add_item({"role": "confirm", "id": cid, "title": title,
+                     "detail": detail[:max(0, int(detail_limit))], "state": "pending"})
     started = time.time()
     while not ev.wait(0.4):
         if state.CANCEL.is_set():
@@ -156,7 +177,7 @@ def t_write_file(path, content):
     if text is None:
         return "Пользователь отклонил."
     bak = backup(f)
-    f.parent.mkdir(parents=True, exist_ok=True)
+    ensure_dirs(f.parent)
     f.write_text(text, encoding="utf-8")
     set_undo({"kind": "file", "path": str(f), "bak": str(bak) if bak else None})
     rag.touch(f)
@@ -201,7 +222,7 @@ def t_edit_file(path, old, new):
 
 
 def t_make_dir(path):
-    util.safe(path).mkdir(parents=True, exist_ok=True)
+    ensure_dirs(util.safe(path))
     return "Папка создана: " + path
 
 
@@ -209,7 +230,7 @@ def t_move_file(src, dst):
     s, d = util.safe(src), util.safe(dst)
     if not confirm(f"Переместить {src} → {dst}"):
         return "Пользователь отклонил."
-    d.parent.mkdir(parents=True, exist_ok=True)
+    ensure_dirs(d.parent)
     shutil.move(str(s), str(d))
     set_undo({"kind": "move", "src": str(s), "dst": str(d)})
     return f"Перемещено: {src} → {dst}"
@@ -253,7 +274,7 @@ def do_undo(rid):
     rec = state.UNDO.get(rid)
     if not rec:
         return "Нечего отменять."
-    for key in ("path", "src", "dst", "orig"):
+    for key in ("path", "src", "dst", "orig", "created_dir"):
         if key in rec:
             pp = pathlib.Path(rec[key]).resolve()
             if not (pp == state.WS or pp.is_relative_to(state.WS)):
@@ -277,8 +298,91 @@ def do_undo(rid):
             return "Не получилось: файл уже восстановлен или место занято."
         o.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(t), str(o))
+    elif k == "dir":
+        directory = pathlib.Path(rec["created_dir"])
+        if directory.exists():
+            if not directory.is_dir():
+                return "Не получилось: созданный путь больше не является папкой."
+            try:
+                directory.rmdir()
+            except OSError:
+                return "Не получилось удалить папку: она не пуста."
     state.UNDO.pop(rid, None)
     if rec.get("item"):
         events.patch_item(rec["item"], {"undo": None, "undone": True})
+    task_id = rec.get("task_id")
+    if task_id and not any(item.get("task_id") == task_id for item in state.UNDO.values()):
+        for item in state.TRANSCRIPT:
+            if item.get("role") == "summary" and item.get("undo_task") == task_id:
+                events.patch_item(item["id"], {"undo_task": None, "undone": True})
+                break
     events.emit({"type": "tree", "items": util.tree()})
+    return None
+
+
+def do_undo_task(task_id):
+    """Отменяет все записанные файловые операции одного задания."""
+    records = [(rid, rec) for rid, rec in state.UNDO.items() if rec.get("task_id") == task_id]
+    if not records:
+        return "Для этой задачи нечего отменять."
+
+    workspace = pathlib.Path(state.WS).resolve()
+    simulated = {}
+
+    def safe_path(value):
+        path = pathlib.Path(value).resolve()
+        if path != workspace and not path.is_relative_to(workspace):
+            return None
+        return path
+
+    def exists(path):
+        if path not in simulated:
+            simulated[path] = path.exists()
+        return simulated[path]
+
+    # Сначала проверяем всю последовательность, чтобы избежать частичного отката.
+    for _, rec in reversed(records):
+        kind = rec.get("kind")
+        for key in ("path", "src", "dst", "orig", "trash", "created_dir"):
+            if key in rec and safe_path(rec[key]) is None:
+                return "Откат задачи остановлен: файл вне рабочей папки."
+        if kind == "file":
+            path = pathlib.Path(rec["path"]).resolve()
+            backup_path = rec.get("bak")
+            if backup_path:
+                backup_path = pathlib.Path(backup_path).resolve()
+                backup_root = (workspace / ".agent_backup").resolve()
+                if not backup_path.is_relative_to(backup_root) or not backup_path.is_file():
+                    return "Откат задачи остановлен: резервная копия отсутствует или находится вне папки резервных копий."
+                simulated[path] = True
+            else:
+                simulated[path] = False
+        elif kind == "move":
+            src, dst = pathlib.Path(rec["src"]).resolve(), pathlib.Path(rec["dst"]).resolve()
+            if not exists(dst) or exists(src):
+                return "Откат задачи остановлен: исходное место занято или перемещённый файл отсутствует."
+            simulated[src], simulated[dst] = True, False
+        elif kind == "trash":
+            orig, trash = pathlib.Path(rec["orig"]).resolve(), pathlib.Path(rec["trash"]).resolve()
+            if not exists(trash) or exists(orig):
+                return "Откат задачи остановлен: файл уже восстановлен или исходное место занято."
+            simulated[orig], simulated[trash] = True, False
+        elif kind == "dir":
+            directory = pathlib.Path(rec["created_dir"]).resolve()
+            if exists(directory):
+                if not directory.is_dir():
+                    return "Откат задачи остановлен: созданный путь больше не является папкой."
+                if any(exists(child.resolve()) for child in directory.iterdir()):
+                    return "Откат задачи остановлен: созданная папка не пуста."
+                simulated[directory] = False
+        else:
+            return "Откат задачи остановлен: неизвестный тип операции."
+
+    undone = 0
+    for rid, _ in reversed(records):
+        error = do_undo(rid)
+        if error:
+            return f"Откат выполнен частично ({undone} из {len(records)} операций): {error}"
+        undone += 1
+
     return None

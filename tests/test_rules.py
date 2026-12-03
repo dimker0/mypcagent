@@ -10,7 +10,7 @@ from tests.fakes import FakeLLM
 from tests.harness import AgentCase
 from tests.unit_base import UnitCase
 
-BASE_START = "Ты — ПК-агент в чате"
+BASE_START = "Ты — ПК-агент, Senior Game Developer"
 
 
 class PromptUnit(UnitCase):
@@ -41,6 +41,14 @@ class PromptUnit(UnitCase):
     def test_old_appended_position_is_gone(self):
         (self.ws / "AGENTS.md").write_text("ПРАВИЛО_ОДИН_РАЗ\n", encoding="utf-8")
         self.assertEqual(prompts.system_prompt().count("ПРАВИЛО_ОДИН_РАЗ"), 1)
+
+    def test_game_development_and_3d_are_primary_specialties(self):
+        prompt = prompts.system_prompt()
+        self.assertIn("GameDev", prompt)
+        self.assertIn("3D", prompt)
+        for requirement in ("стартовый экран", "паузу", "сохранение прогресса",
+                            "мобильные экраны", "свет, тени", "Three.js", "Blender Python API"):
+            self.assertIn(requirement, prompt)
 
 
 class RulesThroughAgent(AgentCase):

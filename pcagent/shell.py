@@ -6,12 +6,15 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
+import pathlib
 
 from . import events, fileops, sandbox, state, util
 
 log = logging.getLogger(__name__)
+BLENDER_SCRIPT_LIMIT = 10_000
 
 
 def docker_available():
@@ -220,6 +223,59 @@ def t_run_command(command):
         return f"[поток {sid}] Команда остановлена пользователем (код {code}). Вывод до остановки:\n{out[-4000:]}"
     body = out + (("\n[stderr]\n" + err) if err else "")
     return f"[поток {sid}] [код {code}]\n{body[-8000:]}"
+
+
+def t_run_blender(script_code):
+    """Запускает подтверждённый Blender Python-скрипт из рабочей папки."""
+    if not isinstance(script_code, str) or not script_code.strip():
+        return "Нужен непустой Python-скрипт для Blender."
+    if len(script_code) > BLENDER_SCRIPT_LIMIT:
+        return f"Скрипт Blender слишком большой для безопасной проверки (максимум {BLENDER_SCRIPT_LIMIT} символов)."
+    blender = shutil.which("blender")
+    if not blender:
+        return ("Blender не найден в PATH. Установи Blender с https://www.blender.org/download/ "
+                "и перезапусти ПК-агент.")
+    detail = (
+        "Важно: Blender запускается без изоляции ОС. Рабочая папка и util.safe() ограничивают только путь "
+        "временного скрипта, но не права самого Python-кода. Скрипт может читать и менять доступные пользователю "
+        "файлы и обращаться к сети. Переменные окружения с именами секретов удалены, но это не песочница. "
+        "Проверь весь код перед запуском.\n\n" + script_code
+    )
+    if not fileops.confirm("Запустить потенциально опасный Python-скрипт Blender", detail, force=True,
+                           detail_limit=12_000):
+        return "Пользователь отклонил запуск Blender."
+
+    script_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", suffix=".py", prefix=".agent_blender_",
+                dir=str(state.WS), delete=False) as script:
+            script.write(script_code)
+            script_path = pathlib.Path(script.name)
+        safe_script = util.safe(script_path.relative_to(pathlib.Path(state.WS).resolve()).as_posix())
+        result = subprocess.run(
+            [blender, "--background", "--python", str(safe_script)],
+            cwd=str(state.WS), env=clean_env(), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=900,
+        )
+        log_text = (result.stdout or "") + (("\n[stderr]\n" + result.stderr) if result.stderr else "")
+        if result.returncode:
+            return f"Blender завершился с кодом {result.returncode}.\n{log_text[-12000:]}"
+        return "Blender завершил скрипт успешно.\n" + (log_text[-12000:] if log_text else "(лога нет)")
+    except subprocess.TimeoutExpired as exc:
+        output = exc.stdout or b""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        return "Blender остановлен: превышено ограничение времени (15 минут).\n" + str(output)[-4000:]
+    except OSError as exc:
+        log.exception("не удалось запустить Blender")
+        return f"Не удалось запустить Blender: {exc}"
+    finally:
+        if script_path is not None:
+            try:
+                script_path.unlink(missing_ok=True)
+            except OSError:
+                log.warning("не удалось удалить временный Blender-скрипт: %s", script_path, exc_info=True)
 
 
 _SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION)", re.I)

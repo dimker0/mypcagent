@@ -178,8 +178,8 @@ def compact_history(budget, force=False):
         text = lines[0][:6000] + "\n...\n" + text[-22000:]
     summary = summarize_text(text)
     if not summary:  # модель не справилась — механический конспект
-        users = [l for l in lines if l.startswith("ПОЛЬЗОВАТЕЛЬ")][-6:]
-        summary = "Задачи пользователя:\n" + "\n".join(users) + "\n(подробный конспект составить не удалось; используй список файлов ниже и read_file)"
+        users = [l for l in lines if l.startswith("ПОЛЬЗОВАТЕЛЬ")][-2:]
+        summary = "Задачи пользователя:\n" + "\n".join(users) + "\n(подробный конспект составить не удалось; изучай файлы через read_file)"
     touched = []
     for m in head:
         for tc in m.get("tool_calls") or []:
@@ -193,11 +193,9 @@ def compact_history(budget, force=False):
                     log.info("пропущена ошибка, работа продолжается", exc_info=True)
     tree_txt = "\n".join(("📁 " if e["d"] else "📄 ") + e["p"] for e in util.tree(3, 60))
     note = ("[КОНСПЕКТ предыдущей работы — это уже сделано, повторять не нужно]\n" + summary +
-            ("\n\nФайлы, которые создавались или менялись: " + ", ".join(touched[:60]) if touched else "") +
+            ("\n\nФайлы, которые создавались или менялись: " + ", ".join(touched[:20]) if touched else "") +
             ("\n\nФайлы в рабочей папке сейчас:\n" + tree_txt if tree_txt else "") +
-            "\n\nНапоминание: все действия делай инструментами (write_file, edit_file, read_file, list_dir, run_command…). "
-            "Не пиши код в чат вместо создания файлов и не объясняй пользователю, что вводить в терминале. "
-            "Чтобы узнать содержимое файла — вызови read_file.")
+            "\n\nПродолжай работу инструментами; нужные файлы читай через read_file.")
     new = []
     if first:                                             # задача → короткое подтверждение → конспект: роли чередуются
         new += [first, {"role": "assistant", "content": "Задача принята, работа ведётся (см. конспект ниже)."}]

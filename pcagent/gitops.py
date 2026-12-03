@@ -95,8 +95,11 @@ def post_task(text):
         if path.parts and path.parts[0] in (".agent_backup", ".agent_trash", ".agent_shots"):
             continue
         files.append({"path": path.as_posix(), "openable": (workspace / path).exists()})
-    if files:
-        events.add_item({"role": "summary", "id": util.uid(), "files": files})
+    task_id = state.TASK.get("id")
+    has_undo = bool(task_id and any(rec.get("task_id") == task_id for rec in state.UNDO.values()))
+    if files or has_undo:
+        events.add_item({"role": "summary", "id": util.uid(), "files": files,
+                         "undo_task": task_id if has_undo else None})
     state.CHANGED.clear()
 
 

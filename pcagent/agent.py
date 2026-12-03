@@ -150,6 +150,7 @@ def run_task(text):
         events.emit({"type": "auto", "value": True})
     events.add_item({"role": "user", "id": util.uid(), "text": text})
     state.CURRENT_TASK[0] = text
+    state.TASK["id"] = util.uid()
     state.ACTIVE = config.choose_profile(text)
     state.MESSAGES[0] = {"role": "system", "content": prompts.system_prompt(text)}
     mark = len(state.MESSAGES)
@@ -198,6 +199,7 @@ def run_task(text):
             gitops.post_task(text)
         except Exception:
             log.info("пропущена ошибка, работа продолжается", exc_info=True)
+        state.TASK["id"] = None
         if ap:
             state.AUTO, state.PLAN = prev_auto, prev_plan
             events.emit({"type": "auto", "value": state.AUTO})
