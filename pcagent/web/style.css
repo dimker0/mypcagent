@@ -354,3 +354,109 @@ footer{flex:0 0 auto;min-width:0;padding-bottom:max(14px,env(safe-area-inset-bot
 @media(prefers-reduced-motion:reduce){
   #stt[aria-busy="true"]::before{animation:none}
 }
+
+/* Keep the workspace readable and prevent fixed controls from colliding. */
+:root{color-scheme:dark;--border:#2a3548;--focus:#9abaff}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline-color:var(--focus)}
+body{grid-template-columns:minmax(260px,290px) minmax(0,1fr)}
+aside{gap:10px;padding:16px 12px}
+aside,main,#chat,footer,.side-section,.topbar-title{min-width:0}
+.side-section{border-color:var(--border);border-radius:15px}
+.section-title{line-height:1.35}
+button{min-height:36px;line-height:1.3}
+button:active{transform:translateY(1px)}
+select,input[type=text],input[type=password],textarea{min-width:0}
+select{max-width:100%;text-overflow:ellipsis}
+#ws{overflow-wrap:anywhere}
+#tree{overscroll-behavior:contain}
+.topbar{flex:0 0 auto;min-height:68px;height:auto;padding-top:10px;padding-bottom:10px}
+.topbar-title{flex:1 1 280px}
+.topbar-note{flex:0 1 320px;text-align:right}
+#hello{width:min(900px,100%);align-self:center;max-height:100%;overflow:auto}
+#hello>.dim{overflow-wrap:anywhere}
+#chat{flex:1 1 0;padding-left:max(20px,calc((100% - 900px)/2));padding-right:max(20px,calc((100% - 900px)/2))}
+#workbench{flex:0 1 min(36dvh,360px);min-height:180px;max-height:42dvh}
+.workbench-head{padding-inline:12px}
+.workbench-tabs,.workbench-actions,.editor-actions,#terminal .tbtns{min-width:0}
+.workbench-actions{justify-content:flex-end}
+.editor-toolbar{min-width:0}
+.editor-actions{flex-wrap:wrap;justify-content:flex-end}
+footer{padding-left:max(20px,calc((100% - 900px)/2));padding-right:max(20px,calc((100% - 900px)/2))}
+.inp{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:end}
+#attach{grid-column:1;grid-row:1}
+#mic{grid-column:2;grid-row:1}
+#input{grid-column:3;grid-row:1}
+#send{grid-column:4;grid-row:1}
+#status{display:flex;justify-content:flex-start;gap:8px 14px}
+#status #usage{margin-left:auto;text-align:right}
+#setup,#hist,#tg,#sch,#game,#video,#mcp{padding:clamp(12px,3vw,24px)}
+#setup>div,#hist>div,#tg>div,#sch>div,#game>div,#video>div,#mcp>div{
+  width:min(620px,100%);
+  max-height:calc(100dvh - 2 * clamp(12px,3vw,24px));
+  padding:clamp(18px,3vw,26px);
+  border-radius:18px;
+}
+#tg>div{width:min(520px,100%)}
+#game>div{width:min(600px,100%)}
+#video>div,#mcp>div,#sch>div,#hist>div{width:min(680px,100%)}
+#mcpinput,#videa,#gameidea,#schtext{max-width:100%;min-height:88px}
+.row{min-width:0}
+.row>*{min-width:0}
+.mcpbox,.setup-intro,.task-summary{min-width:0;overflow-wrap:anywhere}
+#toast{width:max-content;max-width:calc(100vw - 32px);text-align:center;overflow-wrap:anywhere}
+
+@media(max-width:1050px) and (min-width:801px){
+  body{grid-template-columns:minmax(248px,272px) minmax(0,1fr)}
+  .topbar{padding-left:20px;padding-right:20px}
+  .topbar-note{display:none}
+  #chat{padding-left:22px;padding-right:22px}
+  footer{padding-left:22px;padding-right:22px}
+}
+@media(max-width:800px){
+  .topbar{min-height:60px;padding:8px 14px}
+  .topbar-title{flex-basis:0}
+  .topbar-title h2{font-size:15px}
+  #hello{padding:28px 22px}
+  #chat{padding-left:14px;padding-right:14px}
+  #workbench{flex:0 1 34dvh;min-height:150px;max-height:38dvh}
+  .workbench-head{padding:6px 8px}
+  .workbench-tabs,.workbench-actions{gap:4px}
+  .workbench-actions button,.workbench-tabs button{white-space:normal}
+  footer{padding:9px 12px max(12px,env(safe-area-inset-bottom))}
+  #status{font-size:11px;gap:4px 10px}
+  #status #usage{margin-left:0;text-align:left}
+  .msg.user{max-width:94%}
+  .msg.bot,.tool,.confirm,.plan,.linkcard{max-width:100%}
+  #terminal{min-width:0}
+}
+@media(max-width:520px){
+  #menu{flex:0 0 auto}
+  .topbar{gap:8px}
+  .topbar-title{min-width:0}
+  .topbar-title h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #hello{padding:22px 16px}
+  #hello h2{font-size:25px}
+  #hello>.dim{font-size:13px}
+  .chips{gap:8px}
+  .chips button{min-height:48px}
+  #workbench{width:calc(100% - 20px);margin:8px 10px 0;min-height:132px}
+  .workbench-head{align-items:flex-start}
+  .workbench-tabs button,.workbench-actions button{padding:6px;font-size:11px}
+  .editor-toolbar{gap:6px}
+  .editor-actions{width:100%;justify-content:flex-start}
+  .inp{grid-template-columns:40px auto minmax(0,1fr) 76px;gap:5px}
+  #attach,#mic{width:40px;min-width:40px;height:44px;padding:5px}
+  #input{grid-column:3;grid-row:1;padding:10px;font-size:14px}
+  #send{grid-column:4;min-width:0;width:76px;padding:6px;font-size:12px}
+  #perr{font-size:12px}
+  #perr button{margin:4px 4px 0 0}
+  .row{align-items:stretch}
+  .row>button{flex:1 1 auto}
+  #setup>div,#hist>div,#tg>div,#sch>div,#game>div,#video>div,#mcp>div{gap:9px}
+}
+@media(max-height:520px) and (max-width:800px){
+  #hello{padding-top:14px;padding-bottom:14px}
+  .welcome-mark{width:40px;height:40px;margin-bottom:8px;font-size:23px}
+  #workbench{flex-basis:28dvh;min-height:110px}
+  footer{padding-top:6px}
+}
