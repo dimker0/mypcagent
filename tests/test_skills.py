@@ -48,6 +48,8 @@ class SkillLoader(UnitCase):
             text = prompts.system_prompt()
         self.assertIn("cmd.exe", text)
         self.assertIn("findstr", text)
+        self.assertIn("python или py", text)
+        self.assertIn("а не python3", text)
         self.assertNotIn("используй ls, grep или which", text)
 
     def test_frontmatter_lists_and_nested_skills_are_loaded(self):

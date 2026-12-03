@@ -37,6 +37,14 @@ class WindowContract(unittest.TestCase):
                      'id="mcp-market-query"', 'id="mcp-market-search"', 'id="mcp-market-results"'):
             self.assertIn(part, html)
 
+    def test_marketplace_install_requires_visible_confirmation(self):
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn("confirmation_required", js)
+        self.assertIn("confirm(`Запустить MCP-сервер", js)
+        self.assertIn("x.command", js)
+        self.assertIn("x.args", js)
+        self.assertIn("confirmed:true", js)
+
 
 if __name__ == "__main__":
     unittest.main()
