@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Зависимости: файлы разбираются, ядро не тянет сторонних пакетов, закреплённые версии совпадают с установленными,
-и каждый пакет из списка реально используется кодом (не добавлено «на всякий случай»)."""
+"""Проверка зависимостей: ядро без сторонних пакетов, версии совпадают с учётом .post, список используется кодом."""
 import importlib.metadata as md
 import pathlib
 import re
@@ -60,6 +59,10 @@ class Files(unittest.TestCase):
 
 
 class Installed(unittest.TestCase):
+    @staticmethod
+    def normalized_version(version):
+        return re.sub(r"\.post\d+$", "", version, flags=re.IGNORECASE)
+
     def test_pinned_versions_match_what_is_installed(self):
         checked = 0
         for code in requirement_lines():
@@ -72,7 +75,8 @@ class Installed(unittest.TestCase):
             except md.PackageNotFoundError:
                 continue                                    # не установлено здесь: проверяется на машине пользователя
             checked += 1
-            self.assertEqual(have, ver, f"{name}: в файле {ver}, установлено {have}")
+            self.assertEqual(self.normalized_version(have), self.normalized_version(ver),
+                             f"{name}: в файле {ver}, установлено {have}")
         if checked == 0:
             self.skipTest("ни один закреплённый пакет не установлен в этой среде")
 

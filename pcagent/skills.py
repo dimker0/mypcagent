@@ -3,7 +3,6 @@
 import pathlib
 import re
 
-SKILLS_DIR = pathlib.Path(__file__).resolve().parent.parent / "skills"
 GAMEDEV_REPO = "awesome-gamedev-agent-skills"
 GAME_TASK_RE = re.compile(r"\b(?:игр\w*|game\w*|gamedev|pygame|godot|phaser)\b|three\.js", re.I)
 FRONTEND_TASK_RE = re.compile(
@@ -29,6 +28,11 @@ GAME_ENGINE_SKILLS = {
     "phaser": {"phaser-core"},
     "three.js": {"threejs-scene-setup"},
 }
+
+
+def default_skills_dir():
+    from . import state
+    return state.CONF_DIR / "skills"
 
 
 def _parse_frontmatter(text):
@@ -173,7 +177,7 @@ def load_skill(path):
 
 
 def discover_skills(skills_dir=None):
-    root = pathlib.Path(skills_dir or SKILLS_DIR)
+    root = pathlib.Path(skills_dir) if skills_dir is not None else default_skills_dir()
     out = []
     if not root.is_dir():
         return out
@@ -231,7 +235,7 @@ def route_skills(task, skills_dir=None):
             s for s in discovered
             if _vendor_repository(s) == GAMEDEV_REPO and _game_skill_relevant(s, task, engine)
         )
-    root = pathlib.Path(skills_dir or SKILLS_DIR)
+    root = pathlib.Path(skills_dir) if skills_dir is not None else default_skills_dir()
     if is_game:
         router_path = (root / "vendor" / GAMEDEV_REPO / "router" / "SKILL.md").resolve()
         router = next((s for s in discovered if pathlib.Path(s["path"]).resolve() == router_path), None)

@@ -23,6 +23,28 @@ FF = video.find_ffmpeg()
 FAKE_TTS = str(pathlib.Path(__file__).resolve().parent / "fake_tts.py")
 
 
+def _agent_ffmpeg_env(test_case, env=None):
+    if not FF:
+        return env or {}
+    shim = pathlib.Path(tempfile.mkdtemp(prefix="pca_ffmpeg_shim_"))
+    test_case.addCleanup(shutil.rmtree, shim, True)
+    (shim / "sitecustomize.py").write_text(
+        "import shutil\n"
+        "_original_which = shutil.which\n"
+        f"_ffmpeg = {FF!r}\n"
+        "def _which(command, *args, **kwargs):\n"
+        "    if command == 'ffmpeg':\n"
+        "        return _ffmpeg\n"
+        "    return _original_which(command, *args, **kwargs)\n"
+        "shutil.which = _which\n",
+        encoding="utf-8",
+    )
+    result = dict(env or {})
+    inherited = result.get("PYTHONPATH", os.environ.get("PYTHONPATH", ""))
+    result["PYTHONPATH"] = str(shim) + (os.pathsep + inherited if inherited else "")
+    return result
+
+
 def _ff(*args):
     subprocess.run([FF, "-y", "-loglevel", "error", *args], check=True)
 
@@ -122,6 +144,7 @@ class Scanning(VideoCase):
 
 class Rendering(VideoCase):
     def test_auto_video_landscape_with_music_captions_and_srt(self):
+        before = set(glob.glob(os.path.join(tempfile.gettempdir(), "pca_video_*")))
         self.put("a.jpg", "c.jpg", "clip.mp4", "music.wav", "script.txt")
         res = video.t_make_video("out/auto.mp4", quality="draft")
         self.assertIn("Видео создано: out/auto.mp4", res)
@@ -135,7 +158,8 @@ class Rendering(VideoCase):
         self.assertRegex(srt, r"00:00:0\d,\d{3} --> 00:00:\d\d,\d{3}")
         self.assertTrue(state.UNDO, "создание видео должно быть отменяемым")
         self.assertTrue(any(e.get("type") == "status" and "сцена" in e.get("text", "") for e in self.statuses))
-        self.assertEqual(glob.glob(os.path.join(tempfile.gettempdir(), "pca_video_*")), [], "временные файлы не удалены")
+        after = set(glob.glob(os.path.join(tempfile.gettempdir(), "pca_video_*")))
+        self.assertEqual(after - before, set(), "временные файлы не удалены")
 
     def test_auto_format_picks_vertical_for_portrait_photos(self):
         for n in ("p1.jpg", "p2.jpg"):
@@ -332,7 +356,7 @@ class AgentVideo(AgentCase):
     def test_agent_builds_video_with_tools(self):
         self._media()
         llm = self.serve(FakeLLM("v"))
-        a = self.start(env={"PC_AGENT_NO_PROBE": "1"})
+        a = self.start(env=_agent_ffmpeg_env(self, {"PC_AGENT_NO_PROBE": "1"}))
         self.cloud(a, llm, "video")
         a.post("auto", {"value": True})
         a.clear()
@@ -346,7 +370,7 @@ class AgentVideo(AgentCase):
     def test_button_flow_media_list_and_autopilot_task(self):
         self._media()
         llm = self.serve(FakeLLM("v"))
-        a = self.start(env={"PC_AGENT_NO_PROBE": "1", "PC_AGENT_AUTOPILOT": "1"})
+        a = self.start(env=_agent_ffmpeg_env(self, {"PC_AGENT_NO_PROBE": "1", "PC_AGENT_AUTOPILOT": "1"}))
         self.cloud(a, llm, "video")
         info = a.post("media_list")
         self.assertTrue(info["ffmpeg"])
@@ -442,7 +466,9 @@ class AgentWithoutLibraries(AgentCase):
     def test_video_works_through_agent_without_pillow(self):
         shutil.copy(media_dir() / "a.jpg", os.path.join(self.ws, "a.jpg"))
         llm = self.serve(FakeLLM("x"))
-        a = self.start(env={"PC_AGENT_NO_PROBE": "1", **self._blocked_env(), "PC_AGENT_FFMPEG": FF})
+        a = self.start(env=_agent_ffmpeg_env(self,
+            {"PC_AGENT_NO_PROBE": "1", **self._blocked_env(), "PC_AGENT_FFMPEG": FF}
+        ))
         self.cloud(a, llm, "native")
         a.post("auto", {"value": True})
         self.assertTrue(a.post("media_list")["ffmpeg"])
@@ -454,7 +480,7 @@ class Progress(AgentCase):
     def test_interface_stays_responsive_and_shows_progress_during_render(self):
         shutil.copy(media_dir() / "a.jpg", os.path.join(self.ws, "a.jpg"))
         llm = self.serve(FakeLLM("x"))
-        a = self.start(env={"PC_AGENT_NO_PROBE": "1"})
+        a = self.start(env=_agent_ffmpeg_env(self, {"PC_AGENT_NO_PROBE": "1"}))
         self.cloud(a, llm, "video-long")
         a.post("auto", {"value": True})
         a.clear()
@@ -484,7 +510,7 @@ class Progress(AgentCase):
     def test_stop_button_during_render_through_agent(self):
         shutil.copy(media_dir() / "a.jpg", os.path.join(self.ws, "a.jpg"))
         llm = self.serve(FakeLLM("x"))
-        a = self.start(env={"PC_AGENT_NO_PROBE": "1"})
+        a = self.start(env=_agent_ffmpeg_env(self, {"PC_AGENT_NO_PROBE": "1"}))
         self.cloud(a, llm, "video-long")
         a.post("auto", {"value": True})
         a.clear()

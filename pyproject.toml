@@ -24,4 +24,4 @@ packages = ["pcagent"]
 include-package-data = true
 
 [tool.setuptools.package-data]
-pcagent = ["web/*"]
+pcagent = ["web/*", "skills_sources.json"]

@@ -36,7 +36,7 @@ class Agent:
         self.owns_home = home is None
         self.home = home or tempfile.mkdtemp(prefix="pca_home_")
         e = {**os.environ, "HOME": self.home, "USERPROFILE": self.home, "PC_AGENT_NO_BROWSER": "1",
-             "PYTHONIOENCODING": "utf-8"}
+             "PYTHONIOENCODING": "utf-8", "PC_AGENT_DISABLE_SKILLS_DOWNLOAD": "1"}
         e.update(env or {})
         self.proc = subprocess.Popen([sys.executable, str(ROOT / "agent_chat.py"), *args, str(ws)], env=e,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")

@@ -3,12 +3,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ПК-агент</title>
 <link rel="stylesheet" href="/static/style.css"></head><body>
-<aside>
+<aside id="sidebar">
   <nav id="menu-groups" class="menu-groups" aria-label="Меню">
     <button data-section="chat">Чат</button>
     <button data-section="actions">Действия</button>
     <button data-section="settings">Настройки</button>
   </nav>
+  <button id="sidebar-close" class="sidebar-close" aria-label="Закрыть меню" aria-controls="sidebar">✕ Закрыть меню</button>
   <div class="brand">
     <div class="brand-icon">✦</div>
     <div><h1>ПК-агент</h1><div class="dim">Твоя рабочая область</div></div>
@@ -99,9 +100,10 @@
   </details>
   <datalist id="models"></datalist>
 </aside>
+<button id="sidebar-backdrop" type="button" aria-label="Закрыть меню"></button>
 <main>
   <header class="topbar">
-    <button id="menu" aria-label="Открыть меню">☰</button>
+    <button id="menu" aria-label="Открыть меню" aria-controls="sidebar" aria-expanded="false">☰</button>
     <div class="topbar-title"><div class="eyebrow">ПК-АГЕНТ · РАБОЧАЯ ОБЛАСТЬ</div><h2>Чат с агентом</h2></div>
     <div class="topbar-note">Проекты, файлы и задачи — в одном месте</div>
   </header>
@@ -151,7 +153,7 @@
   <div id="chat"></div>
   <footer>
     <div id="perr"><span id="perrt"></span><button id="perrfix">Исправить</button><button id="perrhide">Скрыть</button></div>
-    <div id="status"><span id="stt"></span><span id="ctx" title="Сколько окна памяти модели занято"></span><span id="usage"></span></div>
+    <div id="status"><span id="stt" role="status" aria-live="polite" aria-atomic="true"></span><button id="pending-status" type="button" hidden></button><span id="ctx" title="Сколько окна памяти модели занято"></span><span id="usage"></span></div>
     <div class="inp">
       <button id="attach" title="Прикрепить файл">📎</button>
       <button id="mic" title="Голосовой ввод" style="display:none">🎤</button>
@@ -161,15 +163,15 @@
     <input type="file" id="file" multiple style="display:none">
   </footer>
 </main>
-<div id="setup"><div>
-  <h2 style="margin:0">Подключение ИИ</h2>
+<div id="setup" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div>
+  <h2 id="setup-title" style="margin:0">Подключение ИИ</h2>
+  <div class="setup-intro">Выбери облако или локальную модель. При работе с облаком запросы обрабатывает выбранный сервис; локальная модель запускается через Ollama или LM Studio на этом компьютере.</div>
   <div class="row tabs"><button id="tabcloud" class="on">☁️ Облако (DeepSeek)</button><button id="tablocal">💻 Локальный ИИ</button></div>
   <div id="pcloud" style="display:flex;flex-direction:column;gap:10px">
     <div class="dim">Вставь API-ключ DeepSeek (platform.deepseek.com → API keys). Остальное я настрою сам.</div>
     <input type="password" id="key" placeholder="API-ключ (sk-...)">
     <input type="text" id="keyurl" placeholder="Адрес API — только если ключ не от DeepSeek, например https://.../v1">
     <input type="text" id="keymodel" placeholder="Модель (необязательно, найду сама)">
-    <label><input type="checkbox" id="use-litellm"> Использовать LiteLLM-шлюз (если установлен)</label>
     <div class="dim" style="font-size:12px">Ключ от сервиса-посредника (sprutdock и т.п.): возьми адрес API (Base URL) в его личном кабинете или документации и вставь выше.</div>
     <div id="keyerr" style="color:var(--bad);font-size:13px"></div>
     <button id="keyok" style="background:#2b5cc4">Подключить</button>

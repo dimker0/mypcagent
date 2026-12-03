@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import hashlib
 import io
 import tempfile
 import unittest
@@ -11,6 +12,44 @@ from tests.unit_base import UnitCase
 
 
 class SkillLoader(UnitCase):
+    def setUp(self):
+        super().setUp()
+        self.skills_dir = skills.default_skills_dir()
+        vendor = self.skills_dir / "vendor"
+        sources = {
+            "awesome-gamedev-agent-skills": (
+                ("router", "Routes any game-development request", "router"),
+                ("skills/pygame-core", "Pygame core gameplay", "pygame-core"),
+                ("skills/phaser-core", "Phaser browser game", "phaser-core"),
+                ("skills/threejs-scene-setup", "Three.js scene setup", "threejs-scene-setup"),
+                ("skills/godot-2d-movement", "Godot 2D movement", "godot-2d-movement"),
+                ("skills/godot-3d-essentials", "Godot 3D essentials", "godot-3d-essentials"),
+                ("skills/godot-gdscript", "Godot GDScript", "godot-gdscript"),
+            ),
+            "taste-skill": (("skills/taste-skill", "Frontend visual design", "design-taste-frontend"),),
+            "impeccable": ((".agents/skills/impeccable", "Frontend design review", "impeccable"),),
+            "skills": (("skills", "Frontend engineering", "emil-design-eng"),),
+            "ui-ux-pro-max-skill": (("cli/assets/skills", "Frontend interface styling", "ui-styling"),),
+        }
+        for repository, entries in sources.items():
+            repo_root = vendor / repository
+            repo_root.mkdir(parents=True)
+            (repo_root / "LICENSE").write_text("Test license", encoding="utf-8")
+            for path, description, name in entries:
+                skill_dir = repo_root / path
+                skill_dir.mkdir(parents=True, exist_ok=True)
+                (skill_dir / "SKILL.md").write_text(
+                    f"---\nname: {name}\ndescription: {description}\n---\n{name}\n",
+                    encoding="utf-8",
+                )
+
+    def test_windows_prompt_recommends_cmd_commands(self):
+        with mock.patch.object(prompts.platform, "system", return_value="Windows"):
+            text = prompts.system_prompt()
+        self.assertIn("cmd.exe", text)
+        self.assertIn("findstr", text)
+        self.assertNotIn("используй ls, grep или which", text)
+
     def test_frontmatter_lists_and_nested_skills_are_loaded(self):
         d = Path(tempfile.mkdtemp(prefix="pca_skills_"))
         skill_dir = d / "nested" / "review"
@@ -76,12 +115,12 @@ class SkillLoader(UnitCase):
         self.assertIn("router", names)
         self.assertIn("pygame-core", names)
         self.assertEqual(
-            {path.parent.name for path in (skills.SKILLS_DIR / "vendor").glob("*/LICENSE")},
+            {path.parent.name for path in (self.skills_dir / "vendor").glob("*/LICENSE")},
             {"awesome-gamedev-agent-skills", "taste-skill", "impeccable", "skills", "ui-ux-pro-max-skill"},
         )
 
     def test_failed_sync_keeps_existing_vendor_tree(self):
-        license_file = skills.SKILLS_DIR / "vendor" / "awesome-gamedev-agent-skills" / "LICENSE"
+        license_file = self.skills_dir / "vendor" / "awesome-gamedev-agent-skills" / "LICENSE"
         with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
             with self.assertRaises(skills_sync.SkillsSyncError):
                 skills_sync.sync_skills()
@@ -104,6 +143,35 @@ class SkillLoader(UnitCase):
         self.assertTrue((destination / "NOTICE").is_file())
         self.assertTrue((destination / "router" / "references" / "guide.md").is_file())
         self.assertFalse((destination / "tests" / "fixture.txt").exists())
+
+    def test_sync_accepts_matching_hash_and_rejects_mismatch(self):
+        archive_bytes = io.BytesIO()
+        with zipfile.ZipFile(archive_bytes, "w") as archive:
+            archive.writestr("source-main/LICENSE", "MIT License")
+            archive.writestr("source-main/router/SKILL.md", "---\nname: router\n---\n")
+        payload = archive_bytes.getvalue()
+        source = {
+            "owner": "owner",
+            "repo": "source",
+            "commit": "abc123",
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "include_paths": ["router"],
+        }
+        response = mock.MagicMock()
+        response.read.return_value = payload
+        response.__enter__.return_value = response
+        with mock.patch.object(skills_sync, "UPSTREAMS", [source]), \
+                mock.patch.object(skills_sync.urllib.request, "urlopen", return_value=response):
+            self.assertEqual(skills_sync.sync_skills(), ["source"])
+        installed_license = self.skills_dir / "vendor" / "source" / "LICENSE"
+        self.assertTrue(installed_license.is_file())
+
+        source["sha256"] = "0" * 64
+        with mock.patch.object(skills_sync, "UPSTREAMS", [source]), \
+                mock.patch.object(skills_sync.urllib.request, "urlopen", return_value=response):
+            with self.assertRaises(skills_sync.SkillsSyncError):
+                skills_sync.sync_skills()
+        self.assertTrue(installed_license.is_file(), "ошибка хэша не должна менять кэш")
 
 
 if __name__ == "__main__":

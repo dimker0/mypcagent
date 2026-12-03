@@ -38,9 +38,39 @@ class Marketplace(UnitCase):
         entry = {"name": "memory", "command": "npx",
                  "args": ["-y", "@modelcontextprotocol/server-memory"]}
         with mock.patch.object(mcp, "add", return_value=["memory"]) as add:
-            names = mcp_market.install(entry)
+            names = mcp_market.install(entry, confirmed=True)
         self.assertEqual(names, ["memory"])
         add.assert_called_once()
+
+    def test_install_requires_confirmation(self):
+        entry = {"name": "memory", "command": "npx", "args": ["-y", "server-memory"]}
+        with mock.patch.object(mcp, "add") as add:
+            with self.assertRaises(mcp.McpError):
+                mcp_market.install(entry)
+        add.assert_not_called()
+
+    def test_marketplace_api_returns_command_before_installing(self):
+        from pcagent import api_core
+
+        entry = {"name": "memory", "command": "npx", "args": ["-y", "server-memory"]}
+        with mock.patch.object(mcp_market, "search", return_value=[entry]), mock.patch.object(mcp, "add") as add:
+            response, status = api_core.api_mcp_market_install({"entry": entry})
+        self.assertEqual(status, 409)
+        self.assertTrue(response["confirmation_required"])
+        self.assertEqual(response["command"], "npx")
+        self.assertEqual(response["args"], ["-y", "server-memory"])
+        add.assert_not_called()
+
+    def test_marketplace_api_installs_after_confirmation(self):
+        from pcagent import api_core
+
+        entry = {"name": "memory", "command": "npx", "args": ["-y", "server-memory"]}
+        with mock.patch.object(mcp_market, "install", return_value=["memory"]) as install, \
+                mock.patch.object(mcp, "status_list", return_value=[]):
+            response, status = api_core.api_mcp_market_install({"entry": entry, "confirmed": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(response["added"], ["memory"])
+        install.assert_called_once_with(entry, confirmed=True)
 
 
 def wait_ready(name, timeout=15):
@@ -198,6 +228,9 @@ class Stdio(UnitCase):
         with self.assertLogs("pcagent.mcp", level="ERROR") as cap:
             mcp.add({"ghost": {"command": "команда-которой-нет-xyz", "args": []}})
             s = wait_ready("ghost")
+            end = time.time() + 2
+            while not cap.output and time.time() < end:
+                time.sleep(0.01)
         self.assertEqual(s.status, "error")
         self.assertIn("не удалось запустить", s.error)
         self.assertIn("доступна в PATH", s.error)

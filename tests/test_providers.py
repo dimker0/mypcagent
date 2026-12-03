@@ -6,7 +6,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from pcagent import litellm_gateway, llm, providers, state
+from pcagent import llm, providers, state
 from tests.unit_base import UnitCase
 
 
@@ -96,19 +96,6 @@ class Providers(UnitCase):
         self.assertEqual(providers.pick_model(["gpt-4o", "text-embedding-3", "DeepSeek-V3.2"]), "DeepSeek-V3.2")
         self.assertEqual(providers.pick_model(["a", "b"]), "a")
         self.assertEqual(providers.pick_model([]), "")
-
-    def test_litellm_optional_gateway_paths(self):
-        profile = {"provider": "OpenRouter", "base_url": "https://openrouter.ai/api/v1",
-                   "model": "deepseek/deepseek-chat", "api_key": "k"}
-        with unittest.mock.patch.object(litellm_gateway, "is_available", return_value=False):
-            native = providers.apply_gateway(profile, use_litellm=True)
-        self.assertEqual(native["gateway"], "native")
-        self.assertFalse(native["gateway_available"])
-        with unittest.mock.patch.object(litellm_gateway, "is_available", return_value=True):
-            gateway = providers.apply_gateway(profile, use_litellm=True)
-        self.assertEqual(gateway["gateway"], "litellm")
-        self.assertEqual(gateway["litellm_model"], "deepseek/deepseek-chat")
-
 
 if __name__ == "__main__":
     unittest.main()

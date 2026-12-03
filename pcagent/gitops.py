@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """История заданий в git и публикация проекта."""
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -84,6 +85,18 @@ def post_task(text):
         h = git_commit("Агент: " + text.strip().replace("\n", " ")[:70])
         if h:
             events.add_item({"role": "note", "id": util.uid(), "text": f"💾 Сохранено в историю: {h}"})
+    files = []
+    workspace = pathlib.Path(state.WS).resolve()
+    for raw in sorted(state.CHANGED):
+        try:
+            path = pathlib.Path(raw).resolve().relative_to(workspace)
+        except (OSError, ValueError):
+            continue
+        if path.parts and path.parts[0] in (".agent_backup", ".agent_trash", ".agent_shots"):
+            continue
+        files.append({"path": path.as_posix(), "openable": (workspace / path).exists()})
+    if files:
+        events.add_item({"role": "summary", "id": util.uid(), "files": files})
     state.CHANGED.clear()
 
 

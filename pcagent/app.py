@@ -56,6 +56,14 @@ def main():
         state.WS = state.WS.resolve()
     persist.load_chat()
     config.add_recent(state.WS)
+    if not os.environ.get("PC_AGENT_DISABLE_SKILLS_DOWNLOAD"):
+        def download_skills():
+            from . import skills_sync
+            try:
+                skills_sync.ensure_skills()
+            except skills_sync.SkillsSyncError as exc:
+                log.warning("Не удалось загрузить навыки из GitHub: %s", exc)
+        threading.Thread(target=download_skills, daemon=True).start()
 
     server = None
     for port in range(8765, 8790):

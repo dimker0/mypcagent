@@ -10,6 +10,24 @@ from tests.unit_base import UnitCase
 
 @unittest.skipUnless(shutil.which("git"), "git не установлен")
 class Git(UnitCase):
+    def test_post_task_summarizes_changed_files_and_clears_state(self):
+        path = self.ws / "notes.txt"
+        path.write_text("result")
+        state.CHANGED.add(str(path))
+        state.CHANGED.add(str(self.ws / "removed.txt"))
+        state.CHANGED.add(str(self.tmp / "outside.txt"))
+        state.CHANGED.add(str(self.ws / ".agent_trash" / "hidden.txt"))
+
+        gitops.post_task("создай заметку")
+
+        summaries = [item for item in self.items if item.get("role") == "summary"]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(summaries[0]["files"], [
+            {"path": "notes.txt", "openable": True},
+            {"path": "removed.txt", "openable": False},
+        ])
+        self.assertFalse(state.CHANGED)
+
     def test_history_restore_and_publish(self):
         (self.ws / "a.txt").write_text("v1")
         (self.ws / ".agent_backup").mkdir()

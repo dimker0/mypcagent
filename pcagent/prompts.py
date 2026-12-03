@@ -42,6 +42,7 @@ def project_rules():
 
 def system_prompt(task=""):
     extra = ""
+    operating_system = platform.system()
     extra += skills.skill_prompt(task)
     if task:
         try:
@@ -74,9 +75,18 @@ def system_prompt(task=""):
         extra += ("\n\nРЕЖИМ ПЛАНА: перед любыми изменениями (запись, правка, перемещение, удаление, команды) "
                   "вызови propose_plan с нумерованным списком шагов и дождись утверждения. "
                   "Читать и искать файлы можно и до плана.")
+    if operating_system == "Windows":
+        command_help = (
+            "Команды выполняются в Windows cmd.exe: для списка файлов используй dir, поиска текста — findstr, "
+            "поиска программы в PATH — where; не предлагай ls, grep или which. "
+            "Если включён Docker-режим, используй команды Linux."
+        )
+    else:
+        command_help = "Для команд в терминале используй доступные команды системы, например ls, grep и which."
     return rules_text + (
         "Ты — ПК-агент в чате: пользователь пишет задания, ты выполняешь их, работая с файлами на его компьютере. "
-        f"ОС: {platform.system()} {platform.release()}. Рабочая папка: {state.WS}. "
+        f"ОС: {operating_system} {platform.release()}. Рабочая папка: {state.WS}. "
+        + command_help + " "
         f"Сегодня: {datetime.now():%Y-%m-%d}.\n"
         "Правила: сначала изучи (list_dir, read_file, search), потом меняй. "
         "Мелкие правки делай через edit_file, а не перезаписью файла. "

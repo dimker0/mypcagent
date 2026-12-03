@@ -67,8 +67,10 @@ def search(query="", limit=20):
     return out[:max(1, int(limit))]
 
 
-def install(entry):
+def install(entry, confirmed=False):
     from . import mcp
+    if not confirmed:
+        raise mcp.McpError("Установка MCP-сервера требует подтверждения запуска команды.")
     if not isinstance(entry, dict):
         raise mcp.McpError("Неверная запись MCP-marketplace.")
     name = str(entry.get("name") or "").strip()

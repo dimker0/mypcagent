@@ -131,7 +131,18 @@ def api_mcp_market_install(b):
                           if x["name"] == str(b.get("name") or "")), None)
         if entry is None:
             return {"error": "Сервер не найден в marketplace."}, 404
-        names = mcp_market.install(entry)
+        if b.get("confirmed") is not True:
+            confirmation = {
+                "confirmation_required": True,
+                "name": str(entry.get("name") or ""),
+            }
+            if entry.get("url"):
+                confirmation["url"] = str(entry["url"])
+            else:
+                confirmation["command"] = str(entry.get("command") or "")
+                confirmation["args"] = [str(arg) for arg in entry.get("args", [])]
+            return confirmation, 409
+        names = mcp_market.install(entry, confirmed=True)
         return {"added": names, "servers": mcp.status_list()}, 200
     except mcp.McpError as e:
         return {"error": str(e)}, 400
@@ -173,9 +184,6 @@ def api_setup(b):
     if not cfg:
         log.warning("не удалось подключить облачную модель: %s", err or "причина не указана")
         return {"error": err or "Не удалось подключиться."}, 400
-    use_litellm = bool(b.get("use_litellm"))
-    state.CFG["use_litellm"] = use_litellm
-    cfg = providers.apply_gateway(cfg, use_litellm)
     cfg["name"] = "cloud"
     config.profiles()["cloud"] = cfg
     config.fix_mode("cloud")

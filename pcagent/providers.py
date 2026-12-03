@@ -7,9 +7,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import litellm_gateway
-
-
 # ---------- настройка ключа ----------
 def pick_model(ids, prefer=""):
     if prefer:
@@ -94,22 +91,6 @@ def connect_cloud(key, base_url="", model=""):
 def autodetect(key):
     cfg, _, _ = connect_cloud(key)
     return cfg
-
-
-def apply_gateway(profile, use_litellm=False):
-    """Применить LiteLLM к профилю; если пакета нет — сохранить native-профиль."""
-    if not use_litellm:
-        profile = dict(profile)
-        profile["gateway"] = "native"
-        return profile
-    if not litellm_gateway.is_available():
-        profile = dict(profile)
-        profile["gateway"] = "native"
-        profile["gateway_available"] = False
-        return profile
-    profile = litellm_gateway.map_profile(profile)
-    profile["gateway_available"] = True
-    return profile
 
 
 # ---------- локальный ИИ (Ollama, LM Studio, llama.cpp и любой OpenAI-совместимый сервер) ----------

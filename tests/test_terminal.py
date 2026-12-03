@@ -16,7 +16,7 @@ from tests.harness import AgentCase, ROOT
 from tests.unit_base import UnitCase
 
 SAMPLES = pathlib.Path(__file__).resolve().parent / "samples" / "shell"
-HAS_PY3 = shutil.which("python3") is not None
+HAS_PYTHON = shutil.which("python") is not None
 WEB = ROOT / "pcagent" / "web"
 
 
@@ -25,7 +25,7 @@ def copy_samples(ws):
         shutil.copy(SAMPLES / name, pathlib.Path(ws) / name)
 
 
-@unittest.skipUnless(HAS_PY3, "нужен python3 в PATH")
+@unittest.skipUnless(HAS_PYTHON, "нужен python в PATH")
 class LiveUnit(UnitCase):
     def setUp(self):
         super().setUp()
@@ -56,7 +56,7 @@ class LiveUnit(UnitCase):
 
     def test_output_arrives_line_by_line_while_the_command_runs(self):
         t0 = time.time()
-        t, box = self.run_in_thread("python3 slow.py")
+        t, box = self.run_in_thread("python slow.py")
         sid = self.wait_stream()
         st = shell.get_stream(sid)
         first_at = done_at = None
@@ -79,7 +79,7 @@ class LiveUnit(UnitCase):
         self.assertIn("0\n1\n2\n3", box["result"])
 
     def test_stop_ends_the_command_and_its_children(self):
-        t, box = self.run_in_thread("python3 forever.py")
+        t, box = self.run_in_thread("python forever.py")
         sid = self.wait_stream()
         st = shell.get_stream(sid)
         end = time.time() + 10
@@ -96,7 +96,7 @@ class LiveUnit(UnitCase):
         self.assertEqual(st.total, after, "после остановки новых строк быть не должно")
 
     def test_global_stop_button_also_stops_it(self):
-        t, box = self.run_in_thread("python3 forever.py")
+        t, box = self.run_in_thread("python forever.py")
         sid = self.wait_stream()
         st = shell.get_stream(sid)
         end = time.time() + 10
@@ -110,7 +110,7 @@ class LiveUnit(UnitCase):
 
     def test_stop_unknown_or_finished_stream_is_refused(self):
         self.assertFalse(shell.stop_stream("нет-такого"))
-        t, box = self.run_in_thread("python3 slow.py")
+        t, box = self.run_in_thread("python slow.py")
         sid = self.wait_stream()
         t.join(15)
         self.assertFalse(shell.stop_stream(sid), "уже завершённый поток остановить нельзя")
@@ -120,12 +120,12 @@ class LiveUnit(UnitCase):
         self.assertEqual(self.ids, [])
 
     def test_result_is_returned_to_the_model_with_stream_id(self):
-        out = registry.call_tool("run_command", {"command": "python3 slow.py"})
+        out = registry.call_tool("run_command", {"command": "python slow.py"})
         self.assertRegex(out, r"^\[поток [0-9a-f]+\] \[код 0\]")
         self.assertIn("err-line", out)
 
 
-@unittest.skipUnless(HAS_PY3, "нужен python3 в PATH")
+@unittest.skipUnless(HAS_PYTHON, "нужен python в PATH")
 class LiveThroughAgent(AgentCase):
     def _agent(self):
         copy_samples(self.ws)

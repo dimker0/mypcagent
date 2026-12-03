@@ -203,9 +203,9 @@ class FakeLLM(_Server):
                 say("Готово: правила записаны.")
         elif model == "shell":                                # запускает долгую команду с выводом по строкам
             if n_tools == 0 and "медлен" in lu:
-                call("run_command", {"command": "python3 slow.py"})
+                call("run_command", {"command": "python slow.py"})
             elif n_tools == 0 and "бесконечн" in lu:
-                call("run_command", {"command": "python3 forever.py"})
+                call("run_command", {"command": "python forever.py"})
             else:
                 say("Готово: команда выполнена.")
         elif model == "asker":

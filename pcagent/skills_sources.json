@@ -1,0 +1,37 @@
+[
+  {
+    "owner": "gamedev-skills",
+    "repo": "awesome-gamedev-agent-skills",
+    "commit": "93d39af1870675611f2542b4aa417cd42b2314a0",
+    "sha256": "0386089db9192c7a23ed24253bcd7d1547c6ddc5b95be253102b235e17dcb82d",
+    "include_paths": ["router", "skills"]
+  },
+  {
+    "owner": "Leonxlnx",
+    "repo": "taste-skill",
+    "commit": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
+    "sha256": "19e245a1501003091bdecc4647f05c51bef1e35e87b3966d858c848bd5342155",
+    "include_paths": ["skills/taste-skill"]
+  },
+  {
+    "owner": "pbakaus",
+    "repo": "impeccable",
+    "commit": "1b869a1e565a7e7961b5b1f7698a85e11700f84e",
+    "sha256": "4a80530460b61c722a7b8ed6240c0cea1feb6a0bc9259b3bf8478018697ad580",
+    "include_paths": [".agents/skills/impeccable"]
+  },
+  {
+    "owner": "emilkowalski",
+    "repo": "skills",
+    "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf",
+    "sha256": "3ac4094a93d91c8014ad11949852bf742ba356572572a385db40134ef0862303",
+    "include_paths": ["skills"]
+  },
+  {
+    "owner": "nextlevelbuilder",
+    "repo": "ui-ux-pro-max-skill",
+    "commit": "eceaaca451febd5d6928f7edde90809ad20d7831",
+    "sha256": "40df240679d56313652945a36e132e32a3140eec9064b93ac2888c3563478986",
+    "include_paths": ["cli/assets/skills"]
+  }
+]
