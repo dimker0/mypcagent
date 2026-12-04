@@ -70,13 +70,32 @@ class StaticFiles(unittest.TestCase):
     def test_assets_gallery_and_model_viewer_are_wired(self):
         page = (WEB / "index.html").read_text(encoding="utf-8")
         js = (WEB / "app.js").read_text(encoding="utf-8")
-        for element_id in ("assets-view", "assets-grid", "assets-refresh", "asset-viewer",
-                           "asset-model-stage", "asset-model-canvas"):
+        for element_id in ("assets-view", "assets-grid", "assets-refresh", "assets-search",
+                           "asset-viewer", "asset-model-stage", "asset-model-canvas",
+                           "asset-save-scene", "asset-model-objects"):
             self.assertIn(f'id="{element_id}"', page)
         self.assertIn('data-section="assets"', page)
         self.assertIn("assets_list", js)
         self.assertIn("import('three')", js)
         self.assertIn("closeAssetViewer", js)
+
+    def test_gamedev_workbench_controls_and_checks_are_wired(self):
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        js = (WEB / "app.js").read_text(encoding="utf-8")
+        for element_id in ("gamedev-view", "gamedev-path", "gamedev-type",
+                           "gamedev-start", "gamedev-reload", "gamedev-stop",
+                           "gamedev-playtest", "gamedev-checks", "gamedev-log",
+                           "gamedev-tools-status", "gamedev-tool-install",
+                           "gamedev-playtest-details", "gamedev-console-errors",
+                           "gamedev-page-errors", "gamedev-shots"):
+            self.assertIn(f'id="{element_id}"', page)
+        self.assertIn('data-section="gamedev"', page)
+        self.assertIn("gamedev_start", js)
+        self.assertIn("gamedev_status", js)
+        self.assertIn("gamedev_playtest", js)
+        self.assertIn("gamedev_save_scene", js)
+        self.assertIn("Raycaster", js)
+        self.assertIn("gamedev_install", js)
 
     @unittest.skipUnless(shutil.which("node"), "node не установлен")
     def test_javascript_syntax(self):

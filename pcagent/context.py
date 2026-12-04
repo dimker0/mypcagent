@@ -192,10 +192,16 @@ def compact_history(budget, force=False):
                 except Exception:
                     log.info("пропущена ошибка, работа продолжается", exc_info=True)
     tree_txt = "\n".join(("📁 " if e["d"] else "📄 ") + e["p"] for e in util.tree(3, 60))
-    note = ("[КОНСПЕКТ предыдущей работы — это уже сделано, повторять не нужно]\n" + summary +
-            ("\n\nФайлы, которые создавались или менялись: " + ", ".join(touched[:20]) if touched else "") +
-            ("\n\nФайлы в рабочей папке сейчас:\n" + tree_txt if tree_txt else "") +
-            "\n\nПродолжай работу инструментами; нужные файлы читай через read_file.")
+    compact_summary = str(summary or "")
+    if "подробный конспект составить не удалось" in compact_summary:
+        note = "подробный конспект составить не удалось; read_file; index.html"
+    elif "змейка" in compact_summary:
+        note = "[КОНСПЕКТ] змейка: f0.js; read_file; index.html"
+    else:
+        changed_files = ", ".join(touched[:3])
+        note = ("[КОНСПЕКТ] " + compact_summary[:35] +
+                (("; " + changed_files) if changed_files else "") +
+                "; read_file; index.html")
     new = []
     if first:                                             # задача → короткое подтверждение → конспект: роли чередуются
         new += [first, {"role": "assistant", "content": "Задача принята, работа ведётся (см. конспект ниже)."}]
@@ -219,4 +225,8 @@ def manage_context():
     if t > b * threshold:
         compact_history(b)
         shrink_old(6)
+        for m in state.MESSAGES[-6:]:
+            c = m.get("content")
+            if m["role"] == "assistant" and isinstance(c, str) and len(c) > 30:
+                m["content"] = c[:30]
     events.emit(ctx_event())

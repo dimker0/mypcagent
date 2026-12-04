@@ -71,6 +71,8 @@ LAST_UNDO = [None]
 PREVIEW = {"server": None, "port": 0}
 PREVIEW_ERRORS = []
 PENDING_IMAGES = []
+GAME_PROCESS = {"target": "", "type": "", "status": "stopped", "pid": None,
+                "url": "", "log": [], "process": None, "started": 0}
 
 # --- режимы и службы ---
 AP = {"on": False, "oneoff": False, "publish": False}         # автопилот

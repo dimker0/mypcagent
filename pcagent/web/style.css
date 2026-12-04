@@ -205,6 +205,26 @@ footer{padding-top:12px;padding-bottom:18px;background:rgba(11,14,20,.94);border
 }
 #assets-view{display:flex;flex-direction:column;flex:1;min-height:0;gap:16px;padding:24px clamp(16px,4vw,48px);overflow:auto}
 #assets-view[hidden]{display:none}
+.assets-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.assets-tabs button.active{background:#2b5cc4;border-color:#5687ef}
+#assets-search{max-width:420px}
+#gamedev-view{display:flex;flex-direction:column;gap:14px;flex:1;padding:24px clamp(16px,4vw,48px);overflow:auto}
+#gamedev-view[hidden]{display:none}
+.gamedev-toolbar,.gamedev-controls{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.gamedev-toolbar h2{margin:0}
+.gamedev-controls label{display:flex;align-items:center;gap:8px}
+.gamedev-controls input{min-width:220px}
+.gamedev-log{min-height:180px;margin:0;padding:12px;border:1px solid #293346;border-radius:8px;background:#0b1018;color:#cbd7ec;white-space:pre-wrap;overflow:auto}
+.gamedev-tool-install{padding:12px;border:1px solid #5b4a24;border-radius:10px;background:#211a10}
+.gamedev-tool-install pre{white-space:pre-wrap;color:#f1dda7}
+.gamedev-tool-install[hidden]{display:none}
+#gamedev-playtest-details{padding:10px;border:1px solid #293346;border-radius:10px}
+#gamedev-playtest-details pre{min-height:40px;white-space:pre-wrap}
+#gamedev-shots a{color:#86aaff}
+.model-editor{display:grid;grid-template-columns:minmax(150px,1fr) minmax(260px,2fr);gap:8px;padding:10px;background:#111722}
+.model-editor label{display:flex;gap:5px;align-items:center}
+.model-editor input[type=number]{width:68px}
+.model-transform{display:flex;flex-direction:column;gap:6px}
 .assets-toolbar{display:flex;justify-content:space-between;align-items:center;gap:14px}
 .assets-toolbar h2{margin:0;font-size:20px;overflow-wrap:anywhere}
 #assets-status{min-height:20px}
@@ -221,10 +241,12 @@ footer{padding-top:12px;padding-bottom:18px;background:rgba(11,14,20,.94);border
 #asset-model-stage{height:min(62dvh,600px);min-height:260px;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:#11151e}
 #asset-model-stage[hidden],#asset-viewer-image[hidden]{display:none}
 #asset-model-canvas{display:block;width:100%;height:100%}
-#workbench{display:flex;flex-direction:column;min-height:230px;height:min(38vh,390px);margin:12px max(18px,calc((100% - 900px)/2)) 0;border:1px solid #293346;border-radius:14px;overflow:hidden;background:#0d121b;box-shadow:0 12px 35px #0003  #assets-view{padding:18px 14px}
+@media(max-width:800px){
+  #assets-view{padding:18px 14px}
   .assets-grid{grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:9px}
   #asset-viewer{padding:8px}
   #asset-viewer>.asset-viewer-card{padding:14px}
+}
 #workbench{display:flex;flex-direction:column;min-height:230px;height:min(38vh,390px);margin:12px max(18px,calc((100% - 900px)/2)) 0;border:1px solid #293346;border-radius:14px;overflow:hidden;background:#0d121b;box-shadow:0 12px 35px #0003}
 .workbench-head{height:44px;flex:0 0 44px;display:flex;align-items:center;justify-content:space-between;padding:0 9px;border-bottom:1px solid #252d3b;background:#121824}
 .workbench-tabs,.workbench-actions,.editor-actions{display:flex;align-items:center;gap:6px}

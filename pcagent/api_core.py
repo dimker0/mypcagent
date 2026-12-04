@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 
-from . import agent, autopilot, config, context, events, fileops, mcp, mcp_market, pagepreview, persist, providers, rag, sandbox, shell, skills_sync, state, textmode, tunnel, util
+from . import agent, autopilot, config, context, events, fileops, gamedev, mcp, mcp_market, pagepreview, persist, providers, rag, sandbox, shell, skills_sync, state, textmode, tunnel, util
 
 log = logging.getLogger(__name__)
 EDITOR_MAX_BYTES = 1_000_000
@@ -89,7 +89,11 @@ def api_assets_list(b):
         return {"error": "Путь assets существует, но это не папка."}, 400
     root = assets.resolve()
     images = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
-    models = {".glb"}
+    textures = {".tga", ".bmp", ".hdr", ".exr"}
+    models = {".glb", ".gltf", ".obj", ".fbx"}
+    audio = {".wav", ".ogg", ".mp3", ".flac", ".m4a"}
+    extensions = images | textures | models | audio
+    resolution = None
     found = []
     for current, dirs, files in os.walk(root, followlinks=False):
         current_path = pathlib.Path(current)
@@ -98,7 +102,7 @@ def api_assets_list(b):
         for name in sorted(files, key=str.lower):
             path = current_path / name
             suffix = path.suffix.lower()
-            if path.is_symlink() or suffix not in images | models:
+            if path.is_symlink() or suffix not in extensions:
                 continue
             try:
                 resolved = util.safe(path.relative_to(state.WS).as_posix())
@@ -110,8 +114,43 @@ def api_assets_list(b):
             max_size = 100 * 1024 * 1024 if suffix in models else 25 * 1024 * 1024
             if size > max_size:
                 continue
+            kind = "model" if suffix in models else ("texture" if suffix in textures else
+                                                    ("audio" if suffix in audio else "image"))
+            resolution = None
+            if kind in ("image", "texture") and suffix in (".png", ".jpg", ".jpeg", ".bmp"):
+                try:
+                    import struct
+                    with resolved.open("rb") as source:
+                        header = source.read(64)
+                    if suffix == ".png" and header.startswith(b"\x89PNG") and len(header) >= 24:
+                        width, height = struct.unpack(">II", header[16:24])
+                        resolution = f"{width}x{height}"
+                    elif suffix in (".jpg", ".jpeg"):
+                        # Lightweight JPEG dimensions via SOF markers.
+                        width = height = None
+                        data = resolved.read_bytes()[:2 * 1024 * 1024]
+                        pos = 2
+                        while pos + 9 < len(data) and data[pos] == 0xff:
+                            marker = data[pos + 1]
+                            pos += 2
+                            if marker in (0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7,
+                                          0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf):
+                                height = int.from_bytes(data[pos + 3:pos + 5], "big")
+                                width = int.from_bytes(data[pos + 5:pos + 7], "big")
+                                break
+                            length = int.from_bytes(data[pos:pos + 2], "big")
+                            pos += length
+                        if width and height:
+                            resolution = f"{width}x{height}"
+                    elif suffix == ".bmp" and len(header) >= 26:
+                        width = int.from_bytes(header[18:22], "little")
+                        height = int.from_bytes(header[22:26], "little")
+                        resolution = f"{width}x{height}"
+                except (OSError, ValueError, struct.error):
+                    resolution = None
             found.append({"path": resolved.relative_to(state.WS).as_posix(),
-                          "kind": "model" if suffix in models else "image", "size": size})
+                          "kind": kind, "size": size, "format": suffix.lstrip(".").upper(),
+                          "resolution": resolution})
             if len(found) >= 300:
                 return {"assets": found, "truncated": True}, 200
     return {"assets": found, "truncated": False}, 200
@@ -354,6 +393,66 @@ def api_preview(b):
     except Exception as e:
         return {"error": str(e)}, 400
     return {"url": url, "missing": missing}, 200
+
+
+def api_gamedev_start(b):
+    return {"ok": True, "message": gamedev.t_start_game_project(
+        b.get("path") or b.get("project_path") or "", b.get("type") or b.get("target") or "html")}, 200
+
+
+def api_gamedev_reload(b):
+    return {"ok": True, "message": gamedev.t_reload_game_project()}, 200
+
+
+def api_gamedev_stop(b):
+    return {"ok": True, "message": gamedev.t_stop_game_project()}, 200
+
+
+def api_gamedev_status(b):
+    return gamedev.t_gamedev_status(), 200
+
+
+def api_gamedev_tools(b):
+    return {"tools": gamedev.check_gamedev_tools()}, 200
+
+
+def api_gamedev_playtest(b):
+    report = gamedev.t_playtest_game(b.get("path") or b.get("html_path") or "")
+    failed = "недоступен" in report or "не завершён" in report or "не найден" in report
+    return {"report": report, "ok": not failed}, 200 if not failed else 400
+
+
+def api_gamedev_checks(b):
+    paths = b.get("paths")
+    if paths is not None and not isinstance(paths, list):
+        return {"error": "paths должен быть массивом путей."}, 400
+    report = gamedev.t_gamedev_checks(paths)
+    return report, 200
+
+
+def api_gamedev_save_scene(b):
+    result = gamedev.t_save_scene(b.get("asset"), b.get("scene"))
+    failed = result.startswith("Ошибка") or result.startswith("Укажи") or result.startswith("Данные") or \
+             result.startswith("Список") or result.startswith("Параметры") or result.startswith("Не удалось") or \
+             result.startswith("Пользователь")
+    return {"ok": not failed, "message": result}, 200 if not failed else 400
+
+
+def api_gamedev_install(b):
+    tool = str(b.get("tool") or "").strip().lower()
+    if tool not in ("playwright", "chromium", "godot", "blender"):
+        return {"error": "Неизвестный инструмент."}, 400
+    hints = {
+        "playwright": "python -m pip install playwright\npython -m playwright install chromium",
+        "chromium": "Установи Chromium или Google Chrome системным менеджером пакетов.",
+        "godot": "Скачай Godot 4 с официального сайта и добавь godot/godot4 в PATH.",
+        "blender": "Скачай Blender с официального сайта и добавь blender в PATH.",
+    }
+    return {"confirmed": bool(b.get("confirmed")), "tool": tool,
+            "message": ("Установка не выполнялась автоматически. Команда для подтверждения:\n" + hints[tool]
+                        if not b.get("confirmed") else
+                        "Установка требует запуска внешнего установщика. Базовый агент ничего не менял автоматически."),
+            "command": hints[tool] if tool == "playwright" else ""}, 200
 
 
 def api_plan(b):

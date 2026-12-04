@@ -8,6 +8,7 @@
   <nav id="menu-groups" class="menu-groups" aria-label="Меню">
     <button data-section="chat">Чат</button>
     <button data-section="assets">Ассеты</button>
+    <button data-section="gamedev">GameDev</button>
     <button data-section="actions">Действия</button>
     <button data-section="settings">Настройки</button>
   </nav>
@@ -125,10 +126,50 @@
     <div class="topbar-title"><div class="eyebrow">ПК-АГЕНТ · РАБОЧАЯ ОБЛАСТЬ</div><h2>Чат с агентом</h2></div>
     <div class="topbar-note">Проекты, файлы и задачи — в одном месте</div>
   </header>
+  <section id="gamedev-view" aria-label="GameDev Workbench" hidden>
+    <div class="gamedev-toolbar">
+      <div><h2>GameDev Workbench</h2><div id="gamedev-status-text" class="dim">Проект не запущен</div></div>
+      <button id="gamedev-tools" type="button">Проверить инструменты</button>
+    </div>
+    <div class="gamedev-controls">
+      <label>Проект или HTML-файл<input id="gamedev-path" type="text" placeholder="index.html или папка игры"></label>
+      <label>Тип
+        <select id="gamedev-type"><option value="html">HTML</option><option value="threejs">Three.js</option><option value="godot">Godot</option></select>
+      </label>
+      <button id="gamedev-start" class="primary" type="button">▶ Запустить</button>
+      <button id="gamedev-reload" type="button">↻ Перезагрузить</button>
+      <button id="gamedev-stop" type="button">■ Остановить</button>
+      <button id="gamedev-playtest" type="button">🧪 Playtest</button>
+      <button id="gamedev-checks" type="button">✓ Проверить файлы</button>
+    </div>
+    <div id="gamedev-url" class="dim"></div>
+    <div id="gamedev-tools-status" class="dim"></div>
+    <div id="gamedev-tool-install" class="gamedev-tool-install" hidden>
+      <b id="gamedev-install-title"></b>
+      <pre id="gamedev-install-command"></pre>
+      <button id="gamedev-install-confirm" type="button" class="primary">Подтвердить установку</button>
+      <button id="gamedev-install-cancel" type="button">Отмена</button>
+    </div>
+    <div id="gamedev-check-report" class="dim"></div>
+    <details id="gamedev-playtest-details"><summary>Результаты Playtest</summary>
+      <b>Ошибки console</b><pre id="gamedev-console-errors"></pre>
+      <b>Ошибки страницы</b><pre id="gamedev-page-errors"></pre>
+      <b>Скриншоты</b><div id="gamedev-shots"></div>
+    </details>
+    <pre id="gamedev-log" class="gamedev-log" aria-label="Лог процесса"></pre>
+  </section>
   <section id="assets-view" aria-label="Ассеты проекта" hidden>
     <div class="assets-toolbar">
       <div><h2>Ассеты проекта</h2><div class="dim">Изображения и GLB-модели из папки assets/</div></div>
       <button id="assets-refresh" type="button">↻ Обновить</button>
+    </div>
+    <input id="assets-search" type="search" placeholder="Поиск по имени ассета" aria-label="Поиск ассетов">
+    <div class="assets-tabs" aria-label="Типы ассетов">
+      <button class="active" data-asset-kind="all" type="button">Все</button>
+      <button data-asset-kind="image" type="button">Изображения</button>
+      <button data-asset-kind="texture" type="button">Текстуры</button>
+      <button data-asset-kind="model" type="button">3D-модели</button>
+      <button data-asset-kind="audio" type="button">Звуки</button>
     </div>
     <div id="assets-status" class="dim" role="status"></div>
     <div id="assets-grid" class="assets-grid"></div>
@@ -272,7 +313,24 @@
     <div class="assets-toolbar"><h2 id="asset-viewer-title">Просмотр ассета</h2><button id="asset-viewer-close" type="button" aria-label="Закрыть">✕</button></div>
     <div id="asset-viewer-status" class="dim" role="status"></div>
     <img id="asset-viewer-image" alt="" hidden>
-    <div id="asset-model-stage" hidden><canvas id="asset-model-canvas"></canvas></div>
+    <audio id="asset-viewer-audio" controls hidden></audio>
+    <div id="asset-model-stage" hidden>
+      <canvas id="asset-model-canvas"></canvas>
+      <div class="model-editor">
+        <select id="asset-model-objects" aria-label="Объекты GLB-модели"></select>
+        <div class="model-transform">
+          <label>Позиция <input id="asset-pos-x" type="number" step="0.1" value="0"><input id="asset-pos-y" type="number" step="0.1" value="0"><input id="asset-pos-z" type="number" step="0.1" value="0"></label>
+          <label>Вращение <input id="asset-rot-x" type="number" step="1" value="0"><input id="asset-rot-y" type="number" step="1" value="0"><input id="asset-rot-z" type="number" step="1" value="0"></label>
+          <label>Масштаб <input id="asset-scale" type="number" step="0.1" value="1" min="0.01"></label>
+        </div>
+        <label><input id="asset-grid" type="checkbox" checked> Сетка</label>
+        <label><input id="asset-ground" type="checkbox" checked> Земля</label>
+        <label><input id="asset-light" type="checkbox" checked> Свет</label>
+        <button id="asset-reset-camera" type="button">Сбросить камеру</button>
+        <button id="asset-center-model" type="button">Центрировать модель</button>
+        <button id="asset-save-scene" type="button">Сохранить изменения сцены</button>
+      </div>
+    </div>
   </div>
 </div>
 <div id="video"><div>

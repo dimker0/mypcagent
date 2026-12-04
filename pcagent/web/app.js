@@ -224,26 +224,115 @@ function renderTree(list){
     t.appendChild(d);});
 }
 function assetUrl(path){return '/assets/'+path.split('/').map(encodeURIComponent).join('/')+'?t='+encodeURIComponent(TOKEN);}
+async function gamedevRefresh(){
+  const r=await api('gamedev_status');
+  if(r.error){$('#gamedev-status-text').textContent=r.error;return;}
+  $('#gamedev-status-text').textContent=r.status==='running'?('Запущен'+(r.pid?' · PID '+r.pid:'')):
+    (r.status==='failed'?'Завершился с ошибкой':'Проект не запущен');
+  $('#gamedev-url').textContent=r.url?'Адрес: '+r.url:'';
+  $('#gamedev-log').textContent=(r.log||[]).join('\n')||'Лога процесса нет.';
+}
+async function gamedevAction(action,extra){
+  const r=await api(action,extra||{});
+  if(r.error){toast(r.error);return;}
+  if(r.message)$('#gamedev-log').textContent=r.message;
+  await gamedevRefresh();
+}
+$('#gamedev-start').onclick=()=>gamedevAction('gamedev_start',{
+  project_path:$('#gamedev-path').value.trim(),type:$('#gamedev-type').value});
+$('#gamedev-reload').onclick=()=>gamedevAction('gamedev_reload');
+$('#gamedev-stop').onclick=()=>gamedevAction('gamedev_stop');
+$('#gamedev-tools').onclick=async()=>{
+  const r=await api('gamedev_tools');
+  if(r.error){toast(r.error);return;}
+  const box=$('#gamedev-tools-status');box.innerHTML='';
+  Object.entries(r.tools||{}).forEach(([name,item])=>{
+    const row=document.createElement('div');
+    row.textContent=name+': '+item.status+(item.available?'':' · '+item.install_hint)+' ';
+    if(!item.available){
+      const install=document.createElement('button');install.type='button';install.textContent='Установить';
+      install.onclick=()=>showGamedevInstall(name,item.install_hint);row.appendChild(install);
+    }
+    box.appendChild(row);
+  });
+};
+let gamedevInstallTool='';
+async function showGamedevInstall(tool,hint){
+  const r=await api('gamedev_install',{tool,confirmed:false});
+  gamedevInstallTool=tool;
+  $('#gamedev-install-title').textContent='Установка: '+tool+' · '+hint;
+  $('#gamedev-install-command').textContent=r.command||hint;
+  $('#gamedev-tool-install').hidden=false;
+}
+$('#gamedev-install-confirm').onclick=async()=>{
+  if(!gamedevInstallTool)return;
+  if(!confirm('Подтвердить установку '+gamedevInstallTool+' и внешнего установщика?'))return;
+  const r=await api('gamedev_install',{tool:gamedevInstallTool,confirmed:true});
+  $('#gamedev-install-command').textContent=r.message||'Установка не запущена автоматически.';
+};
+$('#gamedev-install-cancel').onclick=()=>{$('#gamedev-tool-install').hidden=true;gamedevInstallTool='';};
+$('#gamedev-checks').onclick=async()=>{
+  const path=$('#gamedev-path').value.trim();
+  const r=await api('gamedev_checks',{paths:path?[path]:[]});
+  if(r.error){$('#gamedev-check-report').textContent=r.error;return;}
+  const passed=(r.passed||[]).length,failed=(r.failed||[]).length,skipped=(r.skipped||[]).length;
+  $('#gamedev-check-report').textContent=`Проверки: прошли ${passed}, упали ${failed}, пропущены ${skipped}.`;
+  $('#gamedev-log').textContent=JSON.stringify(r,null,2);
+};
+$('#gamedev-playtest').onclick=async()=>{
+  const path=$('#gamedev-path').value.trim();
+  if(!path){toast('Укажи путь к HTML-файлу для playtest');return;}
+  const r=await api('gamedev_playtest',{html_path:path});
+  const report=r.report||r.error||'Playtest завершён.';
+  $('#gamedev-log').textContent=report;
+  const consoleMatch=report.match(/Ошибки console:\n([\s\S]*?)(?=\nОшибки страницы:|$)/);
+  const pageMatch=report.match(/Ошибки страницы:\n([\s\S]*?)(?=\nСкриншоты:|$)/);
+  $('#gamedev-console-errors').textContent=consoleMatch?consoleMatch[1].trim(): 'Ошибок console нет.';
+  $('#gamedev-page-errors').textContent=pageMatch?pageMatch[1].trim(): 'Ошибок страницы нет.';
+  const shots=report.match(/Скриншоты: ([^\n]+)/);
+  const box=$('#gamedev-shots');box.innerHTML='';
+  if(shots){
+    shots[1].split(/,\s*/).forEach(entry=>{
+      const parts=entry.split('='),name=parts[0],file=parts.slice(1).join('=');
+      if(file){
+        const link=document.createElement('a');link.target='_blank';link.rel='noopener';
+        link.href='/shots/'+file.split('/').pop();link.textContent=name+' — '+file;box.appendChild(link);box.appendChild(document.createElement('br'));
+      }
+    });
+  }
+};
 async function loadAssets(){
   const status=$('#assets-status'),grid=$('#assets-grid');
   status.textContent='Загружаю список ассетов…';grid.innerHTML='';
   const r=await api('assets_list');
   if(r.error){status.textContent=r.error;return;}
-  const assets=r.assets||[];
+  const allAssets=r.assets||[];
+  const kind=document.querySelector('.assets-tabs button.active')?.dataset.assetKind||'all';
+  const query=($('#assets-search').value||'').trim().toLowerCase();
+  const assets=allAssets.filter(asset=>(kind==='all'||asset.kind===kind)&&
+    (!query||asset.path.toLowerCase().includes(query)));
   status.textContent=assets.length?`Файлов: ${assets.length}${r.truncated?' · показана первая часть списка':''}`:'В assets/ пока нет изображений или GLB-моделей.';
   assets.forEach(asset=>{
     const card=document.createElement('article');card.className='asset-card';
     const button=document.createElement('button');button.className='asset-open';button.type='button';
     button.setAttribute('aria-label',(asset.kind==='model'?'Открыть 3D-модель ':'Открыть изображение ')+asset.path);
-    if(asset.kind==='image'){
+    if(asset.kind==='image'||asset.kind==='texture'){
       const image=document.createElement('img');image.src=assetUrl(asset.path);image.alt=asset.path;image.loading='lazy';
       button.appendChild(image);
+    }else if(asset.kind==='audio'){
+      const audio=document.createElement('span');audio.className='asset-model-icon';audio.textContent='♪';button.appendChild(audio);
     }else{
       const model=document.createElement('span');model.className='asset-model-icon';model.textContent='3D';button.appendChild(model);
     }
     const name=document.createElement('span');name.className='asset-name';name.textContent=asset.path.split('/').pop();name.title=asset.path;
-    const info=document.createElement('span');info.className='dim';info.textContent=(asset.kind==='model'?'GLB':'Изображение')+' · '+Math.ceil(asset.size/1024)+' КБ';
-    button.onclick=()=>openAsset(asset);card.append(button,name,info);grid.appendChild(card);
+    const kindName={image:'Изображение',texture:'Текстура',model:'3D-модель',audio:'Звук'}[asset.kind]||'Ассет';
+    const details=[kindName,asset.format,asset.resolution,Math.ceil(asset.size/1024)+' КБ'].filter(Boolean).join(' · ');
+    const info=document.createElement('span');info.className='dim';info.textContent=details;
+    button.onclick=()=>openAsset(asset);
+    const use=document.createElement('button');use.type='button';use.className='asset-use';
+    use.textContent='Использовать в чате';
+    use.onclick=()=>quickPrompt('Используй ассет '+JSON.stringify(asset.path)+' в задаче по этому игровому проекту.');
+    card.append(button,name,info,use);grid.appendChild(card);
   });
   if(r.truncated)status.textContent+=' · список ограничен 300 файлами';
 }
@@ -272,11 +361,16 @@ async function openAsset(asset){
   $('#asset-viewer-title').textContent=asset.path;
   $('#asset-viewer-status').textContent='';
   $('#asset-viewer').style.display='flex';
-  const image=$('#asset-viewer-image'),stage=$('#asset-model-stage');
-  image.hidden=asset.kind!=='image';stage.hidden=asset.kind!=='model';
-  if(asset.kind==='image'){
+  const image=$('#asset-viewer-image'),stage=$('#asset-model-stage'),audio=$('#asset-viewer-audio');
+  image.hidden=!['image','texture'].includes(asset.kind);stage.hidden=asset.kind!=='model';audio.hidden=asset.kind!=='audio';
+  if(asset.kind==='image'||asset.kind==='texture'){
     image.src=assetUrl(asset.path);
     image.onerror=()=>{$('#asset-viewer-status').textContent='Не удалось загрузить изображение.';};
+    return;
+  }
+  if(asset.kind==='audio'){
+    audio.src=assetUrl(asset.path);
+    $('#asset-viewer-status').textContent='Воспроизведение звука.';
     return;
   }
   $('#asset-viewer-status').textContent='Загружаю Three.js и GLB-модель… Для этого нужен доступ к CDN.';
@@ -306,7 +400,65 @@ async function openAsset(asset){
       const size=bounds.getSize(new THREE.Vector3()),largest=Math.max(size.x,size.y,size.z,0.001);
       model.position.sub(center);model.scale.setScalar(2.6/largest);scene.add(model);
       camera.position.set(3.2,2.4,4.2);camera.lookAt(0,0,0);
-      $('#asset-viewer-status').textContent='Модель загружена · автоматическое вращение.';
+      const select=$('#asset-model-objects');select.innerHTML='';
+      const objects=[];model.traverse(object=>{if(object.isObject3D&&object!==model){objects.push(object);}});
+      (objects.length?objects:[model]).forEach((object,index)=>{
+        const option=document.createElement('option');option.value=String(index);option.textContent=object.name||('Объект '+(index+1));select.appendChild(option);
+      });
+      let selected=objects[0]||model;
+      const syncFields=()=>{
+        $('#asset-pos-x').value=selected.position.x.toFixed(3);$('#asset-pos-y').value=selected.position.y.toFixed(3);$('#asset-pos-z').value=selected.position.z.toFixed(3);
+        $('#asset-rot-x').value=(selected.rotation.x*180/Math.PI).toFixed(1);$('#asset-rot-y').value=(selected.rotation.y*180/Math.PI).toFixed(1);$('#asset-rot-z').value=(selected.rotation.z*180/Math.PI).toFixed(1);
+        $('#asset-scale').value=selected.scale.x.toFixed(3);
+      };
+      select.onchange=()=>{const index=Number(select.value);selected=(objects[index]||model);syncFields();};
+      syncFields();
+      const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
+      canvas.addEventListener('pointerdown',event=>{
+        if(generation!==assetViewSeq)return;
+        const rect=canvas.getBoundingClientRect();
+        pointer.x=((event.clientX-rect.left)/Math.max(1,rect.width))*2-1;
+        pointer.y=-((event.clientY-rect.top)/Math.max(1,rect.height))*2+1;
+        raycaster.setFromCamera(pointer,camera);
+        const intersections=raycaster.intersectObject(model,true);
+        if(!intersections.length)return;
+        let hit=intersections[0].object,index=-1;
+        while(hit&&hit!==scene){
+          index=objects.indexOf(hit);
+          if(index>=0)break;
+          hit=hit.parent;
+        }
+        if(index>=0){select.value=String(index);selected=objects[index];syncFields();
+          $('#asset-viewer-status').textContent='Выбран объект: '+(selected.name||'Объект '+(index+1));}
+      });
+      ['asset-pos-x','asset-pos-y','asset-pos-z'].forEach((id,axis)=>{
+        $('#'+id).oninput=e=>{selected.position.setComponent(axis,Number(e.target.value)||0);};
+      });
+      ['asset-rot-x','asset-rot-y','asset-rot-z'].forEach((id,axis)=>{
+        $('#'+id).oninput=e=>{selected.rotation.setComponent(axis,(Number(e.target.value)||0)*Math.PI/180);};
+      });
+      $('#asset-scale').oninput=e=>{const scale=Number(e.target.value)||1;selected.scale.set(scale,scale,scale);};
+      const grid=new THREE.GridHelper(10,20,'#5d728f','#263247');scene.add(grid);
+      const ground=new THREE.Mesh(new THREE.PlaneGeometry(10,10),new THREE.MeshStandardMaterial({color:'#151a24',roughness:1}));
+      ground.rotation.x=-Math.PI/2;ground.position.y=-1.3;scene.add(ground);
+      $('#asset-grid').onchange=e=>{grid.visible=e.target.checked;};
+      $('#asset-ground').onchange=e=>{ground.visible=e.target.checked;};
+      $('#asset-light').onchange=e=>{scene.traverse(object=>{if(object.isLight)object.visible=e.target.checked;});};
+      $('#asset-reset-camera').onclick=()=>{camera.position.set(3.2,2.4,4.2);camera.lookAt(0,0,0);};
+      $('#asset-center-model').onclick=()=>{const box=new THREE.Box3().setFromObject(model);const c=box.getCenter(new THREE.Vector3());model.position.sub(c);camera.lookAt(0,0,0);syncFields();};
+      $('#asset-save-scene').onclick=async()=>{
+        const sceneObjects=(objects.length?objects:[model]).map((object,index)=>({
+          index,name:object.name||('Объект '+(index+1)),
+          position:[object.position.x,object.position.y,object.position.z],
+          rotation:[object.rotation.x*180/Math.PI,object.rotation.y*180/Math.PI,object.rotation.z*180/Math.PI],
+          scale:[object.scale.x,object.scale.y,object.scale.z]
+        }));
+        const r=await api('gamedev_save_scene',{asset:asset.path,scene:{
+          objects:sceneObjects,camera:{position:[camera.position.x,camera.position.y,camera.position.z]}
+        }});
+        $('#asset-viewer-status').textContent=r.message||r.error||'Сцена сохранена.';
+      };
+      $('#asset-viewer-status').textContent='Модель загружена · объект можно выбрать и изменить.';
     },undefined,error=>{
       if(generation===assetViewSeq)$('#asset-viewer-status').textContent='Не удалось прочитать GLB: '+String(error&&error.message||error);
     });
@@ -324,8 +476,17 @@ function closeAssetViewer(){
   assetViewSeq++;disposeAssetRenderer();
   $('#asset-viewer').style.display='none';
   $('#asset-viewer-image').removeAttribute('src');
+  $('#asset-viewer-audio').pause();
+  $('#asset-viewer-audio').removeAttribute('src');
 }
 $('#assets-refresh').onclick=loadAssets;
+$('#assets-search').oninput=loadAssets;
+document.querySelectorAll('.assets-tabs button').forEach(button=>{
+  button.onclick=()=>{
+    document.querySelectorAll('.assets-tabs button').forEach(item=>item.classList.remove('active'));
+    button.classList.add('active');loadAssets();
+  };
+});
 $('#asset-viewer-close').onclick=closeAssetViewer;
 $('#asset-viewer').addEventListener('click',event=>{if(event.target===$('#asset-viewer'))closeAssetViewer();});
 function setBusy(b,l){busy=b;if(l!==undefined)engine=l;sendBtn.textContent=b?'Стоп':'Отправить';sendBtn.className=b?'stop':'';$('#stt').setAttribute('aria-busy',String(b));$('#stt').textContent=b?'Агент работает'+(engine?' ('+engine+')':'')+'…':'';}
@@ -434,12 +595,17 @@ document.querySelectorAll('#menu-groups button').forEach(button=>{
     const section=button.dataset.section;
     setSidebarOpen(false);
     if(section==='assets'){
-      if(savedChatDisplay===null)savedChatDisplay=['#hello','#workbench','#chat'].map(id=>$(id).style.display);
+      if(savedChatDisplay===null)savedChatDisplay=['#hello','#workbench','#chat','#gamedev-view'].map(id=>$(id).style.display);
       $('#hello').style.display='none';$('#workbench').style.display='none';$('#chat').style.display='none';
-      $('#assets-view').hidden=false;loadAssets();return;
+      $('#gamedev-view').hidden=true;$('#assets-view').hidden=false;loadAssets();return;
+    }
+    if(section==='gamedev'){
+      if(savedChatDisplay===null)savedChatDisplay=['#hello','#workbench','#chat','#gamedev-view'].map(id=>$(id).style.display);
+      $('#hello').style.display='none';$('#workbench').style.display='none';$('#chat').style.display='none';
+      $('#assets-view').hidden=true;$('#gamedev-view').hidden=false;gamedevRefresh();return;
     }
     if(savedChatDisplay!==null){
-      ['#hello','#workbench','#chat'].forEach((id,index)=>$(id).style.display=savedChatDisplay[index]);
+      ['#hello','#workbench','#chat','#gamedev-view'].forEach((id,index)=>$(id).style.display=savedChatDisplay[index]);
       savedChatDisplay=null;$('#assets-view').hidden=true;
     }
     if(section==='chat'){$('#input').focus();return;}

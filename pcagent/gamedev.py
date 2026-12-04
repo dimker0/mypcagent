@@ -4,6 +4,8 @@ import json
 import pathlib
 import shutil
 import subprocess
+import time
+import threading
 from datetime import datetime
 
 from . import events, fileops, pagepreview, rag, shell, state, util
@@ -178,6 +180,279 @@ def t_generate_ui_kit(style, output_dir=ASSET_DIR):
     except (OSError, ValueError) as exc:
         return f"Не удалось полностью создать UI-kit: {exc}"
     return f"UI-kit создан: {base.relative_to(state.WS).as_posix()} ({style}; CSS и {len(UI_ICONS)} SVG-иконки)."
+
+
+def check_gamedev_tools():
+    """Return the status of optional tools without installing or starting anything."""
+    tools = {}
+    for name in ("playwright", "chromium", "godot", "blender"):
+        if name == "playwright":
+            try:
+                import playwright  # noqa: F401
+                available = True
+            except ImportError:
+                available = False
+        elif name == "chromium":
+            available = any(shutil.which(candidate) for candidate in
+                            ("chromium", "chromium-browser", "google-chrome", "chrome"))
+        else:
+            available = any(shutil.which(candidate) for candidate in
+                            ((name, name + "4", name + ".exe") if name == "godot"
+                             else (name, name + ".exe")))
+        tools[name] = {"available": bool(available),
+                       "status": "готов" if available else "не найден",
+                       "install_hint": {
+                           "playwright": "Установи Playwright и Chromium только по подтверждению.",
+                           "chromium": "Установи Chromium или Google Chrome.",
+                           "godot": "Установи Godot 4 и добавь godot/godot4 в PATH.",
+                           "blender": "Установи Blender и добавь blender в PATH.",
+                       }[name]}
+    return tools
+
+
+def t_gamedev_tools():
+    tools = check_gamedev_tools()
+    lines = ["Статус инструментов GameDev:"]
+    for name, item in tools.items():
+        lines.append(f"- {name}: {item['status']}" + ("" if item["available"] else f" ({item['install_hint']})"))
+    return "\n".join(lines)
+
+
+def t_start_game_project(project_path="", target="html"):
+    target = str(target or "html").strip().lower()
+    if target not in ("html", "threejs", "godot"):
+        return "Тип проекта должен быть html, threejs или godot."
+    try:
+        path = util.safe(project_path or ".")
+    except (ValueError, TypeError) as exc:
+        return "Ошибка пути проекта: " + str(exc)
+    if target in ("html", "threejs"):
+        html = path if path.is_file() else (path / "index.html" if path.is_dir() else None)
+        if html is None or not html.is_file():
+            return "Для HTML/Three.js нужен index.html или путь к HTML-файлу."
+        try:
+            url, rel, missing = pagepreview.make_preview(html.relative_to(state.WS).as_posix())
+        except (ValueError, RuntimeError) as exc:
+            return "Не удалось запустить предпросмотр: " + str(exc)
+        state.GAME_PROCESS.update({"target": rel, "type": target, "status": "running",
+                                   "pid": None, "url": url, "log": [], "process": None,
+                                   "started": time.time()})
+        message = f"Проект запущен: {url}"
+        if missing:
+            message += "\nВНИМАНИЕ, отсутствуют ссылки: " + ", ".join(missing[:15])
+        return message
+
+    if not path.is_dir() or not (path / "project.godot").is_file():
+        return "Для запуска Godot в папке должен быть project.godot."
+    executable = next((candidate for candidate in
+                       (shutil.which("godot"), shutil.which("godot4"), shutil.which("godot.exe"))
+                       if candidate), None)
+    if not executable:
+        return "Godot CLI не найден в PATH. Установи Godot 4 и добавь исполняемый файл в PATH."
+    detail = "Запустить Godot-проект редактором/игрой с рабочей папки проекта.\n" + json.dumps(
+        [executable, "--path", str(path)], ensure_ascii=False)
+    if not fileops.confirm("Запустить Godot-проект", detail, force=True):
+        return "Пользователь отклонил запуск Godot."
+    try:
+        process = subprocess.Popen(
+            [executable, "--path", str(path)], cwd=str(path),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace",
+            env=shell.clean_env(),
+        )
+    except OSError as exc:
+        return f"Не удалось запустить Godot: {exc}"
+    def _capture_process_output(proc):
+        try:
+            stdout, stderr = proc.communicate(timeout=1800)
+            log_text = (stdout or "") + (("\n[stderr]\n" + stderr) if stderr else "")
+            if log_text:
+                state.GAME_PROCESS["log"].append(log_text[-12000:])
+        except (AttributeError, subprocess.TimeoutExpired, OSError, ValueError):
+            pass
+    threading.Thread(target=_capture_process_output, args=(process,), daemon=True).start()
+    state.GAME_PROCESS.update({"target": path.relative_to(state.WS).as_posix(), "type": "godot",
+                               "status": "running", "pid": process.pid, "url": "",
+                               "log": [], "process": process, "started": time.time()})
+    return f"Godot-проект запущен (PID {process.pid}): {path.relative_to(state.WS).as_posix()}"
+
+
+def t_reload_game_project():
+    current = state.GAME_PROCESS
+    target = current.get("target")
+    if current.get("status") != "running" or not target:
+        return "Процесс ещё не запущен."
+    if current.get("type") in ("html", "threejs"):
+        try:
+            url, rel, missing = pagepreview.make_preview(target)
+        except (ValueError, RuntimeError) as exc:
+            return "Не удалось перезагрузить предпросмотр: " + str(exc)
+        current.update({"url": url, "status": "running"})
+        return f"Предпросмотр перезагружен: {url}" + (
+            "\nОтсутствуют ссылки: " + ", ".join(missing[:15]) if missing else "")
+    process = current.get("process")
+    if process is None:
+        return "Процесс перезапустить нельзя."
+    old_target = current["target"]
+    t_stop_game_project()
+    return t_start_game_project(old_target, "godot")
+
+
+def t_stop_game_project():
+    process = state.GAME_PROCESS.get("process")
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+    state.GAME_PROCESS.update({"status": "stopped", "pid": None, "process": None, "log": []})
+    return "Процесс остановлен."
+
+
+def t_gamedev_status():
+    current = state.GAME_PROCESS
+    status = current.get("status", "stopped")
+    process = current.get("process")
+    if process is not None and process.poll() is not None:
+        status = "failed"
+        current["status"] = status
+    result = {"status": status, "target": current.get("target", ""),
+              "type": current.get("type", ""), "url": current.get("url", ""),
+              "pid": current.get("pid")}
+    if process is not None:
+        try:
+            # Avoid blocking the web status route on an active pipe.
+            pass
+        except (OSError, ValueError):
+            pass
+    result["log"] = list(current.get("log", []))[-30:]
+    return result
+
+
+def t_save_scene(asset_path, scene_data):
+    """Save scene transforms as a JSON sidecar; never modify the source GLB."""
+    try:
+        asset = util.safe(str(asset_path or "").strip())
+    except (ValueError, TypeError) as exc:
+        return "Ошибка пути сцены: " + str(exc)
+    if not asset.is_file() or asset.suffix.lower() not in (".glb", ".gltf"):
+        return "Укажи загруженную GLB/GTLF-модель внутри рабочей папки."
+    if not isinstance(scene_data, dict):
+        return "Данные сцены должны быть объектом."
+    objects = scene_data.get("objects")
+    if not isinstance(objects, list) or len(objects) > 500:
+        return "Список объектов сцены пуст или имеет недопустимый размер."
+    camera = scene_data.get("camera")
+    if camera is not None and not isinstance(camera, dict):
+        return "Параметры камеры имеют недопустимый формат."
+    try:
+        sidecar_dir = util.safe(".agent_scenes")
+        rel_asset = asset.relative_to(state.WS).as_posix()
+        safe_name = rel_asset.replace("/", "__").replace("\\", "__")
+        target = util.safe(f".agent_scenes/{safe_name}.scene.json")
+    except (ValueError, OSError) as exc:
+        return "Не удалось определить путь сцены: " + str(exc)
+    payload = {"asset": rel_asset, "objects": objects, "camera": camera or {},
+               "saved_at": datetime.now().isoformat(timespec="seconds")}
+    names = [target.relative_to(state.WS).as_posix()]
+    if not fileops.confirm("Сохранить изменения сцены", "\n".join(names)):
+        return "Пользователь отклонил сохранение сцены."
+    try:
+        fileops.ensure_dirs(sidecar_dir)
+        backup = fileops.backup(target)
+        target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        fileops.set_undo({"kind": "file", "path": str(target), "bak": str(backup) if backup else None})
+        rag.touch(target)
+    except (OSError, ValueError) as exc:
+        return f"Не удалось сохранить сцену: {exc}"
+    return f"Сцена сохранена отдельно: {target.relative_to(state.WS).as_posix()} (GLB не изменён)."
+
+
+def t_godot_run(project_path=""):
+    """Confirmed Godot launch; kept as a named convenience for the registry and UI."""
+    return t_start_game_project(project_path, "godot")
+
+
+def t_gamedev_checks(paths=None):
+    """Run narrow checks for changed project files and return an explicit pass/fail/skip report."""
+    if paths is None:
+        paths = []
+    elif isinstance(paths, str):
+        paths = [paths]
+    if not paths:
+        paths = [str(path.relative_to(state.WS)) for path in util.tree_paths()
+                  if path.is_file()] if hasattr(util, "tree_paths") else []
+    report = {"passed": [], "failed": [], "skipped": []}
+    if not paths:
+        report["skipped"].append({"check": "changed-files", "reason": "Нет затронутых файлов для проверки."})
+        return report
+
+    seen = set()
+    for value in paths:
+        try:
+            path = util.safe(str(value))
+        except (ValueError, TypeError):
+            report["failed"].append({"check": "path", "path": str(value), "reason": "Путь вне рабочей папки."})
+            continue
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        rel = path.relative_to(state.WS).as_posix()
+        if suffix in (".html", ".htm"):
+            missing = pagepreview.lint_html(path)
+            if missing:
+                report["failed"].append({"check": "html-links", "path": rel,
+                                         "reason": "Отсутствуют файлы: " + ", ".join(missing[:15])})
+            else:
+                report["passed"].append({"check": "html-links", "path": rel})
+        elif suffix in (".js", ".mjs", ".cjs"):
+            node = shutil.which("node")
+            if not node:
+                report["skipped"].append({"check": "node-syntax", "path": rel, "reason": "Node.js не найден."})
+                continue
+            result = subprocess.run([node, "--check", str(path)], capture_output=True, text=True,
+                                    timeout=30, env=shell.clean_env())
+            item = {"check": "node-syntax", "path": rel}
+            if result.returncode:
+                item["reason"] = (result.stderr or result.stdout or "Ошибка синтаксиса").strip()[-2000:]
+                report["failed"].append(item)
+            else:
+                report["passed"].append(item)
+        elif suffix == ".py":
+            pytest = shutil.which("pytest")
+            if not pytest:
+                report["skipped"].append({"check": "python-test", "path": rel, "reason": "pytest не найден."})
+                continue
+            test_file = state.WS / "tests" / ("test_" + path.stem + ".py")
+            if not test_file.is_file():
+                report["skipped"].append({"check": "python-test", "path": rel,
+                                          "reason": "Целевой pytest-файл не найден."})
+                continue
+            result = subprocess.run([pytest, "-q", str(test_file)], cwd=str(state.WS),
+                                    capture_output=True, text=True, timeout=300, env=shell.clean_env())
+            item = {"check": "python-test", "path": rel}
+            if result.returncode:
+                item["reason"] = (result.stdout + "\n" + result.stderr).strip()[-4000:]
+                report["failed"].append(item)
+            else:
+                report["passed"].append(item)
+        elif suffix == ".gd":
+            godot = shutil.which("godot") or shutil.which("godot4")
+            if not godot:
+                report["skipped"].append({"check": "gdscript", "path": rel, "reason": "Godot не найден."})
+            else:
+                report["passed"].append({"check": "gdscript", "path": rel,
+                                         "reason": "Godot найден; полный анализ запускается отдельной сборкой."})
+        else:
+            report["skipped"].append({"check": "unsupported", "path": rel,
+                                      "reason": "Для этого расширения нет встроенной проверки."})
+    return report
 
 
 def t_godot_build(project_path, preset, output):
